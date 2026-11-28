@@ -9,9 +9,9 @@ from common.models import CapabilitySpec, DiscoverQuery, Match
 class FakeRegistry:
     """Registro en memoria con estado por (agente, capacidad) y ganchos de falla.
 
-    Renovar un agente sin entradas vivas lanza NOT_FOUND. Los contadores
-    y los ganchos permiten verificar re-publicaciones y la escalera de
-    recuperación del BaseAgent.
+    Renovar un agente sin entradas vivas lanza NOT_FOUND, igual que el nodo real.
+    Los contadores y los ganchos permiten verificar re-publicaciones y la escalera
+    de recuperación del BaseAgent.
     """
 
     def __init__(self):
@@ -55,6 +55,12 @@ class FakeRegistry:
                     )
                 )
         return matches
+
+    async def get_state(self, node: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        return {
+            f"{agent_id}:{capability_id}": dict(entry)
+            for (agent_id, capability_id), entry in self.entries.items()
+        }
 
     async def health(self) -> Dict[str, Any]:
         return {"node": "fake_registry", "entries": len(self.entries), "alive": len(self.entries)}

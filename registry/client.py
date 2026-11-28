@@ -53,3 +53,7 @@ class RegistryClient:
 
     async def discover(self, query: DiscoverQuery) -> List[Match]:
         return await self._call("discover", query)
+
+    async def get_state(self, node: str) -> dict:
+        """Estado interno de un nodo concreto (diagnóstico; no va por round-robin)."""
+        return await ray_support.call_async(node, "get_state")

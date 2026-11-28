@@ -13,10 +13,14 @@ from identity.service import IdentityActor
 from orchestrator.service import OrchestratorActor
 from registry.client import RegistryClient
 from registry.node import RegistryNodeActor
+from runtime.launch_agents import actor_name, spawn_agent
 
 REGISTRY_NODES = ["registry1", "registry2", "registry3"]
 SERVICES = ["identity", *REGISTRY_NODES, "broker", "orchestrator"]
-STOPPABLE = {"broker", *REGISTRY_NODES, "orchestrator"}
+BASE_AGENTS = ["echo", "math"]
+BASE_AGENT_NAMES = [actor_name(tipo, "base") for tipo in BASE_AGENTS]
+STOP_ORDER = [*BASE_AGENT_NAMES, *SERVICES]
+STOPPABLE = {*BASE_AGENT_NAMES, "broker", *REGISTRY_NODES, "orchestrator"}
 
 
 def _db_path(filename: str) -> str:
@@ -103,7 +107,10 @@ def start_platform() -> None:
     ray.get(orchestrator.start.remote())
     _wait_actor(orchestrator, "orchestrator")
 
-    log_event("PLATFORM_READY", "bootstrap", services=SERVICES)
+    for agent_type in BASE_AGENTS:
+        spawn_agent(agent_type, instance_id="base")
+
+    log_event("PLATFORM_READY", "bootstrap", services=SERVICES, base_agents=BASE_AGENTS)
 
 
 def stop_platform() -> None:
@@ -114,7 +121,8 @@ def stop_platform() -> None:
         log_event("STOP_PLATFORM_NO_CLUSTER", "bootstrap", error=str(exc))
         return
 
-    for name in SERVICES:
+    # Los agentes dependen de los servicios: mueren primero
+    for name in STOP_ORDER:
         try:
             actor = ray.get_actor(name, namespace=RAY_NAMESPACE)
         except ValueError:

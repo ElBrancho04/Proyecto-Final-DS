@@ -11,14 +11,15 @@ async def test_broker_at_least_once_and_dlq():
     except ValueError:
         pytest.skip("El actor 'broker' de Ray no está disponible en este clúster.")
 
-    queue = "cap.math.add"
+    # Cola privada: ningún agente del stack base la consume, así que el test
+    # controla el ciclo de vida completo del mensaje sin competir por él.
+    queue = "cap.test.pipe"
 
-    # Crear un sobre de prueba
     envelope = create_envelope(
-        sender_id="agent-client",
-        recipient_id="broker",
-        msg_type="request",
-        payload={"a": 10, "b": 20, "to_capability": "math.add"}
+        envelope_type="request",
+        payload={"a": 10, "b": 20},
+        from_agent_id="test-producer",
+        to_capability="test.pipe",
     )
     message_id = envelope["message_id"]
 
@@ -60,9 +61,9 @@ async def test_broker_at_least_once_and_dlq():
     msg_empty = await broker.consume.remote(queue)
     assert msg_empty is None, "El mensaje debió salir de la cola principal tras agotar los 3 intentos."
 
-    # 7. Verificar estadísticas o la existencia del mensaje en la DLQ (`dlq.math.add`)
+    # 7. Verificar estadísticas o la existencia del mensaje en la DLQ (`dlq.test.pipe`)
     stats = await broker.stats.remote()
-    dlq_queue = "dlq.math.add"
+    dlq_queue = "dlq.test.pipe"
 
     # Comprobamos que la DLQ registra actividad o mensajes en estado DLQ
     assert dlq_queue in stats or any("dlq" in q for q in stats.keys()), "El mensaje debe ser redirigido a la Dead Letter Queue (DLQ)."

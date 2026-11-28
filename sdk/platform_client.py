@@ -3,9 +3,6 @@
 Expone las operaciones del contrato sin exponer detalles del runtime: los
 PlatformError de los servicios se propagan tal cual, y los rejects de capacidad
 nunca se lanzan (request devuelve el Envelope recibido).
-
-Las operaciones de identidad y registro se completarán al integrar los clientes
-correspondientes.
 """
 
 import asyncio
@@ -15,9 +12,11 @@ from typing import Any, Dict, List, Optional
 from broker.client import BrokerClient
 from common.errors import PlatformError
 from common.ids import new_agent_id
-from common.models import DiscoverQuery
+from common.models import DiscoverQuery, Match
+from identity.client import IdentityClient
 from orchestrator.client import OrchestratorClient
 from orchestrator.state_machine import TERMINAL_TASK_STATES
+from registry.client import RegistryClient
 from sdk.messaging import MessageBus
 
 
@@ -43,9 +42,8 @@ class PlatformClient:
         self.client_id = client_id or f"client-{new_agent_id()}"
         self._orchestrator = orchestrator if orchestrator is not None else OrchestratorClient()
         self._broker = broker if broker is not None else BrokerClient()
-        # TODO(A): usar IdentityClient/RegistryClient como defaults cuando existan
-        self._identity = identity
-        self._registry = registry
+        self._identity = identity if identity is not None else IdentityClient()
+        self._registry = registry if registry is not None else RegistryClient()
         self.bus = MessageBus(
             self.client_id,
             self._broker,
@@ -132,12 +130,12 @@ class PlatformClient:
 
     async def register_agent(self, name: Optional[str] = None) -> Dict[str, Any]:
         """Registra un agente y devuelve {agent_id, token, expires_at}."""
-        raise NotImplementedError("register_agent: falta IdentityClient")
+        return await self._identity.register_agent(name)
 
-    async def discover(self, query: DiscoverQuery) -> List[Dict[str, Any]]:
-        """Descubre agentes por capacidad; devuelve una lista de Match."""
-        raise NotImplementedError("discover: falta RegistryClient")
+    async def discover(self, query: DiscoverQuery) -> List[Match]:
+        """Descubre agentes por capacidad, versión y tags."""
+        return await self._registry.discover(query)
 
     async def get_registry_state(self, node: str = "registry1") -> Dict[str, Any]:
         """Devuelve el estado interno de un nodo de registro (depuración)."""
-        raise NotImplementedError("get_registry_state: falta RegistryClient")
+        return await self._registry.get_state(node)
