@@ -5,11 +5,13 @@ from typing import Any, Dict, List, Optional
 
 import ray
 
+from common import ray_support
 from common.config import GOSSIP_S, JWT_SECRET, LEASE_S, RAY_NAMESPACE
 from common.errors import PlatformError
 from common.logging import log_event
 from common.models import CapabilitySpec, DiscoverQuery, Match
 from identity.jwt_utils import verify_jwt
+from registry.gossip import run_gossip_loop
 from registry.state import (
     apply_publish,
     apply_renew,
@@ -26,10 +28,9 @@ PURGE_INTERVAL_S = 30.0
 class RegistryNodeService:
     """Nodo de registro: estado en memoria con leases, validación JWT local y purga.
 
-    Los nodos son simétricos y no comparten estado más allá del gossip (Bloque 4):
-    publish/renew/withdraw operan sobre el estado local y discover responde con ese
-    mismo estado. La autenticación usa solo verify_jwt, sin consultar identidad:
-    un token emitido sigue siendo válido aquí hasta su expiración.
+    Los nodos son simétricos y no comparten estado más allá del gossip: publish/
+    renew/withdraw operan sobre el estado local y discover responde con ese mismo
+    estado. La autenticación usa solo verify_jwt.
     """
 
     def __init__(
@@ -133,6 +134,21 @@ class RegistryNodeService:
                 log_event("PURGE_ERROR", self.node_id, correlation_id="N/A", error=str(exc))
 
 
+class _RayPeerTalk:
+    """Transporte de gossip entre nodos: resuelve cada peer por nombre vía ray_support.
+
+    call_async re-resuelve el handle y reintenta ante RayActorError, así que un peer
+    relanzado vuelve a participar del gossip sin intervención; si sigue muerto, la
+    excepción la contiene el bucle.
+    """
+
+    async def get_state(self, peer: str) -> dict:
+        return await ray_support.call_async(peer, "get_state")
+
+    async def merge(self, peer: str, state: dict) -> None:
+        await ray_support.call_async(peer, "merge", state)
+
+
 @ray.remote(namespace=RAY_NAMESPACE)
 class RegistryNodeActor:
     """Actor de Ray para un nodo de registro (registry1..3, simétricos)."""
@@ -154,22 +170,29 @@ class RegistryNodeActor:
         )
         self._peers: List[str] = []
         self._purge_task: Optional[asyncio.Task] = None
+        self._gossip_task: Optional[asyncio.Task] = None
 
     async def start(self, peers: List[str]) -> None:
-        """Arranca el bucle de purga; guarda los peers para el bucle de gossip."""
+        """Arranca los bucles de purga y gossip; peers son los nombres de los otros nodos."""
         self._peers = list(peers)
         if self._purge_task is None or self._purge_task.done():
             self._purge_task = asyncio.create_task(self._service.run_purge_loop())
+        if self._gossip_task is None or self._gossip_task.done():
+            self._gossip_task = asyncio.create_task(
+                run_gossip_loop(self._service, self._peers, _RayPeerTalk())
+            )
         log_event("REGISTRY_NODE_STARTED", self._service.node_id, correlation_id="N/A", peers=self._peers)
 
     async def stop(self) -> None:
-        if self._purge_task is not None:
-            self._purge_task.cancel()
-            try:
-                await self._purge_task
-            except asyncio.CancelledError:
-                pass
-            self._purge_task = None
+        for task in (self._purge_task, self._gossip_task):
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        self._purge_task = None
+        self._gossip_task = None
         log_event("REGISTRY_NODE_STOPPED", self._service.node_id, correlation_id="N/A")
 
     async def publish(self, token: str, agent_id: str, capability: CapabilitySpec, instance_id: str) -> None:

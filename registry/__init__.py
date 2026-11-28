@@ -1,3 +1,4 @@
+from registry.client import RegistryClient
 from registry.node import RegistryNodeActor, RegistryNodeService
 from registry.state import (
     apply_publish,
@@ -11,6 +12,7 @@ from registry.state import (
 )
 
 __all__ = [
+    "RegistryClient",
     "RegistryNodeService",
     "RegistryNodeActor",
     "make_key",

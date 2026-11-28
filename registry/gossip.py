@@ -1,0 +1,50 @@
+"""Anti-entropía entre nodos de registro: intercambio push-pull de estado completo.
+
+El transporte (`talk`) es el único contacto con el exterior y debe exponer dos
+métodos async: get_state(peer) -> dict y merge(peer, state) -> None. Este módulo
+no conoce Ray: la implementación concreta del transporte vive en la capa del actor.
+"""
+
+import asyncio
+import random
+from typing import List
+
+from common.logging import log_event
+
+
+async def gossip_once(service, peer: str, talk) -> None:
+    """Una ronda con un par: pull del estado remoto y push del propio.
+
+    El pull va primero: al empujar después de fusionar, el par recibe también lo
+    que acabamos de aprender de él, lo que acelera la convergencia.
+    """
+    remote_state = await talk.get_state(peer)
+    if remote_state:
+        await service.merge(remote_state)
+    await talk.merge(peer, await service.get_state())
+
+
+async def run_gossip_loop(service, peers: List[str], talk) -> None:
+    """Bucle anti-entropía: cada gossip_s segundos elige un par al azar e intercambia estado.
+
+    Los fallos de un par (proceso muerto, nombre aún inexistente) se registran y no
+    detienen el bucle: un nodo vivo nunca debe caer por un vecino caído.
+    """
+    while True:
+        await asyncio.sleep(service.gossip_s)
+        candidates = [p for p in peers if p != service.node_id]
+        if not candidates:
+            continue
+        peer = random.choice(candidates)
+        try:
+            await gossip_once(service, peer, talk)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log_event(
+                "GOSSIP_PEER_UNAVAILABLE",
+                service.node_id,
+                correlation_id="N/A",
+                peer=peer,
+                error=str(exc),
+            )
