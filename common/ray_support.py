@@ -1,5 +1,4 @@
 """Única frontera con Ray: conexión al clúster, resolución de actores por nombre y llamadas remotas."""
-import asyncio
 from typing import Any, Dict
 
 import ray
@@ -54,7 +53,7 @@ async def call_async(name: str, method: str, *args: Any, **kwargs: Any) -> Any:
     for attempt in range(2):
         handle = get_handle(name)
         try:
-            return await asyncio.to_thread(ray.get, getattr(handle, method).remote(*args, **kwargs))
+            return await getattr(handle, method).remote(*args, **kwargs)
         except PlatformError:
             raise
         except ray.exceptions.RayActorError:

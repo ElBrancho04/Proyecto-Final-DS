@@ -1,4 +1,3 @@
-import asyncio
 from typing import Any, Dict, List, Optional
 import ray
 from common import ray_support
@@ -34,9 +33,8 @@ class BrokerClient:
         for attempt in range(2):
             actor = self._get_actor()
             method = getattr(actor, method_name)
-            obj_ref = method.remote(*args, **kwargs)
             try:
-                return await asyncio.to_thread(ray.get, obj_ref)
+                return await method.remote(*args, **kwargs)
             except PlatformError:
                 raise
             except Exception as exc:
