@@ -1,10 +1,7 @@
-.PHONY: up down test demo chaos
-
-build:
-	@echo "Entorno listo."
+.PHONY: up down test smoke demo chaos
 
 up:
-	@ray status > /dev/null 2>&1 || ray start --head
+	@ray status > /dev/null 2>&1 || ray start --head --disable-usage-stats
 	python3 -m runtime.bootstrap
 
 down:
@@ -13,6 +10,9 @@ down:
 
 test:
 	pytest
+
+smoke:
+	PYTHONPATH=. python3 scripts/smoke.py
 
 demo:
 	@echo "Demo pendiente de fases posteriores."

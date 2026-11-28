@@ -1,76 +1,139 @@
 import os
+import time
+from typing import Any, Dict
+
 import ray
-from typing import Dict, Any
-from common.config import RAY_NAMESPACE
+
+from common.config import GOSSIP_S, JWT_SECRET, LEASE_S, RAY_NAMESPACE
 from common.logging import log_event
 from common.ray_support import connect
 from broker.client import BrokerClient
 from broker.service import BrokerService
+from identity.service import IdentityActor
 from orchestrator.service import OrchestratorActor
+from registry.client import RegistryClient
+from registry.node import RegistryNodeActor
 
-@ray.remote
-class EmptyActor:
-    def health(self) -> Dict[str, Any]:
-        return {"status": "healthy", "pid": os.getpid(), "node_id": ray.get_runtime_context().get_node_id()}
+REGISTRY_NODES = ["registry1", "registry2", "registry3"]
+SERVICES = ["identity", *REGISTRY_NODES, "broker", "orchestrator"]
+STOPPABLE = {"broker", *REGISTRY_NODES, "orchestrator"}
+
+
+def _db_path(filename: str) -> str:
+    """Ruta absoluta bajo data/: el CWD de los workers de Ray no es el del driver."""
+    return os.path.abspath(os.path.join("data", filename))
+
+
+def _actor_options(name: str) -> Dict[str, Any]:
+    return {"name": name, "namespace": RAY_NAMESPACE, "lifetime": "detached"}
+
+
+def _get_or_create(name: str, factory) -> Any:
+    try:
+        handle = ray.get_actor(name, namespace=RAY_NAMESPACE)
+        log_event("ACTOR_ALREADY_EXISTS", "bootstrap", actor_name=name)
+        return handle
+    except ValueError:
+        handle = factory()
+        log_event("ACTOR_CREATED", "bootstrap", actor_name=name)
+        return handle
+
+
+def _wait_actor(handle: Any, name: str, timeout_s: float = 15.0) -> Dict[str, Any]:
+    """Sondea health() hasta que el actor responda; pid y node_id quedan en el log."""
+    deadline = time.time() + timeout_s
+    last_error: Any = None
+    while time.time() < deadline:
+        try:
+            health = ray.get(handle.health.remote(), timeout=2.0)
+            log_event(
+                "ACTOR_READY",
+                "bootstrap",
+                actor_name=name,
+                pid=health.get("pid"),
+                node_id=health.get("node_id"),
+            )
+            return health
+        except Exception as exc:
+            last_error = exc
+            time.sleep(0.5)
+    raise RuntimeError(f"El actor '{name}' no respondió health() en {timeout_s}s ({last_error})")
+
 
 def start_platform() -> None:
     connect()
-
     log_event("START_PLATFORM", "bootstrap")
 
-    # Inicializar el Broker real
-    try:
-        broker_actor = ray.get_actor("broker", namespace=RAY_NAMESPACE)
-        log_event("ACTOR_ALREADY_EXISTS", "bootstrap", actor_name="broker")
-    except ValueError:
-        broker_actor = BrokerService.options(name="broker", namespace=RAY_NAMESPACE, lifetime="detached").remote()
-        # Iniciar tareas en segundo plano del broker (reaper)
-        ray.get(broker_actor.start.remote())
-        log_event("ACTOR_CREATED", "bootstrap", actor_name="broker")
+    broker = _get_or_create(
+        "broker",
+        lambda: BrokerService.options(**_actor_options("broker")).remote(db_path=_db_path("broker.db")),
+    )
+    ray.get(broker.start.remote())
+    _wait_actor(broker, "broker")
 
-    # Inicializar el Orquestador real (el registro se conecta cuando exista RegistryClient)
-    try:
-        ray.get_actor("orchestrator", namespace=RAY_NAMESPACE)
-        log_event("ACTOR_ALREADY_EXISTS", "bootstrap", actor_name="orchestrator")
-    except ValueError:
-        orchestrator_actor = OrchestratorActor.options(name="orchestrator", namespace=RAY_NAMESPACE, lifetime="detached").remote(broker=BrokerClient())
-        # Recuperar pasos RUNNING que quedaron de una ejecución anterior
-        ray.get(orchestrator_actor.start.remote())
-        log_event("ACTOR_CREATED", "bootstrap", actor_name="orchestrator")
+    identity = _get_or_create(
+        "identity",
+        lambda: IdentityActor.options(**_actor_options("identity")).remote(
+            db_path=_db_path("identity.db"), secret=JWT_SECRET
+        ),
+    )
+    _wait_actor(identity, "identity")
 
-    # Inicializar el resto de los actores (EmptyActor por ahora)
-    other_actors = ["identity", "registry1", "registry2", "registry3"]
-    for name in other_actors:
-        try:
-            ray.get_actor(name, namespace=RAY_NAMESPACE)
-            log_event("ACTOR_ALREADY_EXISTS", "bootstrap", actor_name=name)
-        except ValueError:
-            EmptyActor.options(name=name, namespace=RAY_NAMESPACE, lifetime="detached").remote()
-            log_event("ACTOR_CREATED", "bootstrap", actor_name=name)
+    handles: Dict[str, Any] = {}
+    for name in REGISTRY_NODES:
+        handles[name] = _get_or_create(
+            name,
+            lambda name=name: RegistryNodeActor.options(**_actor_options(name)).remote(
+                node_id=name, lease_s=LEASE_S, gossip_s=GOSSIP_S, secret=JWT_SECRET
+            ),
+        )
+    for name in REGISTRY_NODES:
+        peers = [p for p in REGISTRY_NODES if p != name]
+        ray.get(handles[name].start.remote(peers))
+        _wait_actor(handles[name], name)
+
+    orchestrator = _get_or_create(
+        "orchestrator",
+        lambda: OrchestratorActor.options(**_actor_options("orchestrator")).remote(
+            db_path=_db_path("orchestrator.db"),
+            registry=RegistryClient(),
+            broker=BrokerClient(),
+        ),
+    )
+    ray.get(orchestrator.start.remote())
+    _wait_actor(orchestrator, "orchestrator")
+
+    log_event("PLATFORM_READY", "bootstrap", services=SERVICES)
+
 
 def stop_platform() -> None:
     log_event("STOP_PLATFORM", "bootstrap")
     try:
-        connect()
+        ray.init(address="auto", namespace=RAY_NAMESPACE, ignore_reinit_error=True)
     except Exception as exc:
         log_event("STOP_PLATFORM_NO_CLUSTER", "bootstrap", error=str(exc))
         return
-    actors =["identity", "registry1", "registry2", "registry3", "broker", "orchestrator"]
-    for name in actors:
+
+    for name in SERVICES:
         try:
             actor = ray.get_actor(name, namespace=RAY_NAMESPACE)
-            # Detener ordenadamente el broker si es necesario
-            if name == "broker":
-                try:
-                    ray.get(actor.stop.remote(), timeout=2.0)
-                except Exception:
-                    pass
+        except ValueError:
+            continue
+
+        if name in STOPPABLE:
+            try:
+                ray.get(actor.stop.remote(), timeout=2.0)
+            except Exception:
+                pass
+        try:
             ray.kill(actor, no_restart=True)
             log_event("ACTOR_KILLED", "bootstrap", actor_name=name)
         except Exception:
             pass
+
     if ray.is_initialized():
         ray.shutdown()
+
 
 if __name__ == "__main__":
     start_platform()

@@ -4,5 +4,4 @@ pyjwt
 uuid6
 pytest
 pytest-asyncio
-httpx
 python-dotenv
