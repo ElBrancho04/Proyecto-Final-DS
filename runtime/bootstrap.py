@@ -17,7 +17,7 @@ from runtime.launch_agents import actor_name, spawn_agent
 
 REGISTRY_NODES = ["registry1", "registry2", "registry3"]
 SERVICES = ["identity", *REGISTRY_NODES, "broker", "orchestrator"]
-BASE_AGENTS = ["echo", "math"]
+BASE_AGENTS = ["echo", "math", "slow", "failover", "workflow"]
 BASE_AGENT_NAMES = [actor_name(tipo, "base") for tipo in BASE_AGENTS]
 STOP_ORDER = [*BASE_AGENT_NAMES, *SERVICES]
 STOPPABLE = {*BASE_AGENT_NAMES, "broker", *REGISTRY_NODES, "orchestrator"}

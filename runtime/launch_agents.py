@@ -10,8 +10,11 @@ from typing import Any, Optional
 import ray
 
 from agents.echo import EchoAgent
+from agents.failover_agent import FailoverAgent
 from agents.math_agent import MathAgent
 from agents.reject_agent import RejectAgent
+from agents.slow_agent import SlowAgent
+from agents.workflow_agent import WorkflowAgent
 from common.config import RAY_NAMESPACE
 from common.errors import PlatformError
 from common.ids import new_agent_id
@@ -22,6 +25,9 @@ AGENT_REGISTRY = {
     "echo": EchoAgent,
     "math": MathAgent,
     "reject": RejectAgent,
+    "slow": SlowAgent,
+    "failover": FailoverAgent,
+    "workflow": WorkflowAgent,
 }
 
 

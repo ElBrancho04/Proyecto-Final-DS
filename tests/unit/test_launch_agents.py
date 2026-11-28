@@ -1,7 +1,9 @@
 import asyncio
 
 import pytest
+import ray
 
+from common.config import RAY_NAMESPACE
 from common.errors import PlatformError
 from common.models import DiscoverQuery
 from runtime import launch_agents
@@ -78,3 +80,17 @@ async def test_reject_agent_takes_over_math_add():
     finally:
         launch_agents.kill_agent(reject_handle, name="agent-reject-t1")
         launch_agents.spawn_agent("math", instance_id="base")
+
+
+@pytest.mark.asyncio
+async def test_failover_agent_dies_after_die_after():
+    handle = launch_agents.spawn_agent("failover", instance_id="t1", die_after=2)
+    client = make_client()
+
+    reply = await client.request("math.mul", {"a": 3, "b": 4}, timeout_s=3)
+    assert reply["type"] == "response"
+    assert reply["payload"] == {"result": 12}
+
+    await asyncio.sleep(3)
+    with pytest.raises(ValueError):
+        ray.get_actor("agent-failover-t1", namespace=RAY_NAMESPACE)
