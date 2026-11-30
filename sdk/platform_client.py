@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 from broker.client import BrokerClient
 from common.errors import PlatformError
 from common.ids import new_agent_id
-from common.models import DiscoverQuery, Match
+from common.models import CapabilitySpec, DiscoverQuery, Match
 from identity.client import IdentityClient
 from orchestrator.client import OrchestratorClient
 from orchestrator.state_machine import TERMINAL_TASK_STATES
@@ -132,8 +132,37 @@ class PlatformClient:
         """Registra un agente y devuelve {agent_id, token, expires_at}."""
         return await self._identity.register_agent(name)
 
+    async def heartbeat(self, agent_id: str, token: str) -> Dict[str, Any]:
+        """Renueva el JWT de un agente y devuelve {token, expires_at}. Error: AUTH_ERROR."""
+        return await self._identity.heartbeat(agent_id, token)
+
+    async def deactivate_agent(self, agent_id: str) -> None:
+        """Desactiva un agente: su heartbeat pasa a AUTH_ERROR. Error: NOT_FOUND."""
+        await self._identity.deactivate_agent(agent_id)
+
+    async def publish_capability(
+        self,
+        token: str,
+        agent_id: str,
+        capability: CapabilitySpec,
+        instance_id: str,
+    ) -> None:
+        """Publica una capacidad en el registro. Error: AUTH_ERROR."""
+        await self._registry.publish(token, agent_id, capability, instance_id)
+
+    async def renew_lease(self, token: str, agent_id: str, load: float = 0.0) -> None:
+        """Renueva los leases de todas las capacidades del agente.
+
+        NOT_FOUND si el agente no tiene entradas vivas: es la señal para re-publicar.
+        """
+        await self._registry.renew(token, agent_id, load)
+
+    async def withdraw_capability(self, token: str, agent_id: str, capability_id: str) -> None:
+        """Retira una capacidad del registro (idempotente). Error: AUTH_ERROR."""
+        await self._registry.withdraw(token, agent_id, capability_id)
+
     async def discover(self, query: DiscoverQuery) -> List[Match]:
-        """Descubre agentes por capacidad, versión y tags."""
+        """Descubre agentes por capacidad; devuelve una lista de Match."""
         return await self._registry.discover(query)
 
     async def get_registry_state(self, node: str = "registry1") -> Dict[str, Any]:
