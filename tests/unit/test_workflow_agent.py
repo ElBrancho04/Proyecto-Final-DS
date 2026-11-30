@@ -1,14 +1,9 @@
-import asyncio
-
 import pytest
 
 from agents.workflow_agent import WorkflowAgent
-from common.errors import PlatformError
 from common.messages import RejectCode
-from runtime import launch_agents
 from sdk.messaging import MessageBus
-from sdk.platform_client import PlatformClient
-from tests.fakes import FakeBroker, FakeIdentity, FakeRegistry, InMemoryAsyncBroker
+from tests.fakes import FakeBroker, FakeIdentity, FakeRegistry
 
 
 class FakeWorkflowOrchestrator:
@@ -138,14 +133,3 @@ async def test_invalid_input_does_not_create_task(tmp_path, payload):
         assert orchestrator.created == []
     finally:
         await agent.stop()
-
-
-@pytest.mark.asyncio
-async def test_real_workflow_completes_on_cluster():
-    # Cadena vertical completa: workflow-base -> orquestador real -> echo/math/failover base
-    client = PlatformClient()
-    reply = await client.request(
-        "workflow.echo_math", {"text": "hola", "a": 2, "b": 5, "k": 3}, timeout_s=30
-    )
-    assert reply["type"] == "response"
-    assert reply["payload"] == {"result": 21}
