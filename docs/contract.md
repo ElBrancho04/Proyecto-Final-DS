@@ -105,12 +105,14 @@ Toda comunicación atraviesa colas durables del broker con entrega **at-least-on
 - Errores: `REQUEST_FAILED`.
 - Garantía de entrega: at-least-once — un consumidor muerto no pierde el mensaje; se reentrega
   tras el visibility timeout. Consecuencia: el receptor puede procesar una solicitud más de
-  una vez; la idempotencia por clave es lo que evita efectos duplicados (ver §4).
+  una vez; la idempotencia por clave es lo que evita efectos duplicados
+  ([ver §4](#4-idempotencia-del-receptor)).
 
 **Servir una capacidad** (lado agente): el agente declara sus capacidades y consume su cola.
 Por cada solicitud recibe `(capability_id, payload, envelope)` y devuelve un dict de salida,
 que la plataforma publica como response en la cola de reply del solicitante. Para rechazar,
-el agente lanza un reject tipado (tabla §3); una excepción no prevista produce
+el agente lanza un reject tipado (tabla
+[§5](#5-códigos-de-rechazo-payload-de-reject)); una excepción no prevista produce
 `INTERNAL_ERROR` (no retryable) sin reentrega. La sobrecarga se comunica antes de ejecutar:
 si el agente alcanzó su `max_concurrency`, responde reject `OVERLOADED` retryable sin ejecutar.
 **Garantía:** un paso se marca DONE solo con respuesta real recibida; jamás se simula éxito.
@@ -257,4 +259,4 @@ historial ordenado y reanudación tras reinicio; reemplazo de instancias sin per
 sobreviva al proceso (caché en memoria); unicidad de creación de tareas; autenticación de
 productores en colas; revocación inmediata de tokens en el registro tras desactivar;
 protección contra replay. Los límites conocidos con su efecto observable están detallados en
-architecture.md §5.
+[architecture.md §5](architecture.md#5-límites-conocidos-con-su-efecto-observable).

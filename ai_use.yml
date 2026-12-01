@@ -1,0 +1,19 @@
+# Declaración de uso de herramientas de IA en este proyecto.
+# Todo código asistido por IA fue revisado, ejecutado y verificado por los autores.
+
+ai_use:
+  used: true
+  tools:
+    - z-ai/glm-5.3-flash
+    - anthropic/claude-sonnet-5.5
+    - deepseek/deepseek-v4
+  activities:
+    - architecture discussion
+    - implementation
+    - debugging
+    - test generation
+    - documentation drafting
+  verification:
+    - public tests (pytest with 155 unit tests + 17 E2E)
+    - fault/workload experiments (EXP-1..4, pre-registered prediction)
+    - manual review
