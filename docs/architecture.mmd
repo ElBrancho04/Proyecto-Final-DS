@@ -1,0 +1,41 @@
+flowchart TB
+    subgraph clientes["Clientes"]
+        PC["PlatformClient<br/>(aplicaciones externas · demo · chaos · pruebas E2E)"]
+    end
+
+    subgraph logical["Capa lógica — namespace 'plataforma', actores Ray detached"]
+        direction TB
+        ID["IdentityActor<br/>identity.db<br/>register · heartbeat · verify · deactivate"]
+        subgraph registro["Registro replicado — gossip cada 1 s · estado en memoria · leases 15 s"]
+            direction LR
+            R1["registry1"]
+            R2["registry2"]
+            R3["registry3"]
+        end
+        BR["BrokerService<br/>broker.db · colas cap.* · reply.* · dlq.*<br/>visibility timeout 30 s · DLQ tras 3 fallos · reaper 2 s"]
+        OR["OrchestratorActor<br/>orchestrator.db · tareas, pasos, task_events<br/>RegistryClient + BrokerClient + bucle de ejecución"]
+        AG["Agentes base (AgentRunner)<br/>echo · math · slow · failover · workflow<br/>MessageBus + identidad en data/agents/*.json<br/>RejectAgent bajo demanda"]
+    end
+
+    subgraph ray["Nodo cabeza Ray (host único)"]
+        GCS["GCS — resolución de nombres y estado del clúster"]
+        RAYLET["raylet — procesos worker y recursos"]
+        OBJ["object store — serialización de parámetros y resultados"]
+    end
+
+    PC -->|"llamada a actor por nombre (ray_support.call_async)"| ID
+    PC -->|"publish / renew / withdraw / discover (RegistryClient)"| registro
+    PC -->|"create · get · wait · cancel task (OrchestratorClient)"| OR
+    PC -->|"request/response (MessageBus sobre colas)"| BR
+
+    AG -->|"heartbeat cada 5 s (JWT)"| ID
+    AG -->|"publish / renew / withdraw (JWT)"| registro
+    AG -->|"serve (consume/ack/nack) · send_request"| BR
+    OR -->|"discover (instancia viva por paso)"| registro
+    OR -->|"send_request max_retries=0 · respuesta en reply.orchestrator"| BR
+
+    R1 <-->|"gossip (estado completo, LWW)"| R2
+    R2 <-->|"gossip (estado completo, LWW)"| R3
+    R1 <-->|"gossip (estado completo, LWW)"| R3
+
+    logical -.->|"cada actor = 1 proceso worker · nombres en GCS · lifetime detached"| ray
