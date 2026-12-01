@@ -1,3 +1,5 @@
+export RAY_DEDUP_LOGS = 0
+
 .PHONY: up down test smoke demo chaos
 
 up:
@@ -9,13 +11,14 @@ down:
 	ray stop
 
 test:
+	@ray status > /dev/null 2>&1 || ray start --head --disable-usage-stats
 	pytest
 
 smoke:
 	PYTHONPATH=. python3 scripts/smoke.py
 
 demo:
-	@echo "Demo pendiente de fases posteriores."
+	PYTHONPATH=. python3 scripts/demo.py
 
 chaos:
-	@echo "Chaos tests pendientes de fases posteriores."
+	PYTHONPATH=. python3 scripts/chaos.py

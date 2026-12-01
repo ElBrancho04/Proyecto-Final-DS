@@ -10,12 +10,18 @@ _handles: Dict[str, Any] = {}
 
 
 def connect() -> None:
-    """Se conecta al clúster iniciado con `ray start --head` (idempotente)."""
+    """Se conecta al clúster iniciado con `ray start --head`.
+
+    Sin fallback a instancia embebida: si no hay clúster el fallo es inmediato y
+    accionable.
+    """
     if not ray.is_initialized():
         try:
             ray.init(address="auto", namespace=RAY_NAMESPACE, ignore_reinit_error=True)
-        except Exception:
-            ray.init(namespace=RAY_NAMESPACE, ignore_reinit_error=True)
+        except Exception as exc:
+            raise RuntimeError(
+                "No hay clúster Ray disponible: levántalo primero con 'make up'"
+            ) from exc
 
 
 def get_handle(name: str, namespace: str = RAY_NAMESPACE) -> Any:

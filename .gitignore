@@ -8,11 +8,11 @@ venv/
 htmlcov/
 *.egg-info/
 
-# --- Secretos (§18) ---
+# --- Secretos ---
 .env
 !.env.example
 
-# --- Datos locales de agentes (identity.json, §7.2) ---
+# --- Datos locales de agentes ---
 data/
 
 # --- Editores / SO ---
