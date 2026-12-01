@@ -198,6 +198,7 @@ async def _exp3_run(record, suffix: str, cold_cache: bool) -> None:
             for m in responses
             if m["payload"].get("task_id") == task_id and m["payload"].get("type") == "response"
         ]
+        recent = await broker.list_messages(queue="reply.orchestrator", limit=5)
         record(
             "orphan_responses",
             run=suffix,
@@ -210,6 +211,16 @@ async def _exp3_run(record, suffix: str, cold_cache: bool) -> None:
                     "created_at": m["created_at"],
                 }
                 for m in mine
+            ],
+            recent_unfiltered=[
+                {
+                    "correlation_id": m["payload"].get("correlation_id"),
+                    "task_id": (m["payload"] or {}).get("task_id"),
+                    "type": (m["payload"] or {}).get("type"),
+                    "status": m["status"],
+                    "created_at": m["created_at"],
+                }
+                for m in recent
             ],
         )
     finally:
