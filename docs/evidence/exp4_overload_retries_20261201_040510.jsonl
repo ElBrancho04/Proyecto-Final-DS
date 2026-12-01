@@ -1,0 +1,4 @@
+{"ts": "2026-12-01T04:05:22", "experiment": "exp4", "observation": "phase_a_bus_retries", "reply_type": "reject", "code": "OVERLOADED", "retryable": true, "has_correlation_id": true, "messages": 4, "single_idempotency_key": true}
+{"ts": "2026-12-01T04:05:35", "experiment": "exp4", "observation": "phase_b_orchestrator_failed", "state": "FAILED", "duration_ms": 11125.6, "attempt": 3, "messages": 3, "step_retries": 2}
+{"ts": "2026-12-01T04:05:38", "experiment": "exp4", "observation": "phase_c_calibration", "ms": 1562.9, "type": "response"}
+{"ts": "2026-12-01T04:05:58", "experiment": "exp4", "observation": "phase_c_saturation", "responses": 4, "rejects": 2, "reject_codes": ["OVERLOADED"], "request_failed": 0, "total_messages": 10, "distinct_keys": 6}

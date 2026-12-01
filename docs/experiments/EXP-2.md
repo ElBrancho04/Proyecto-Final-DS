@@ -21,13 +21,25 @@
   ante errores de infraestructura, relanzamiento vía start_platform().
 - **Disparador del fallo:** kill_service("registry1") tras convergencia de la línea base;
   relanzamiento vía start_platform() tras verificar la operación durante la caída.
-- **Evidencia recopilada:** `docs/evidence/exp2_registry_outage_<marca_de_tiempo>.jsonl`
+- **Evidencia recopilada:** `docs/evidence/exp2_registry_outage_20261201_040353.jsonl`
   (latencias, resync_state con las claves persistidas en el nodo relanzado) + evento STATE_MERGED
   del nodo relanzado en el log.
-- **Resultado observado:** PENDIENTE.
-- **Conclusión:** PENDIENTE.
-- **Incertidumbre restante:** demuestra la reconciliación de un nodo relanzado con estado vacío;
-  no cubre la pérdida simultánea de los tres nodos (el estado en memoria se perdería y los
-  agentes vivos lo reconstruirían republicando — límite conocido declarado), ni el conflicto LWW
-  con escrituras concurrentes en dos nodos distintos durante la caída. (Se completa tras la
-  ejecución si surge algo adicional.)
+- **Resultado observado:** todas las métricas dentro de lo previsto. Publicación durante la
+  caída: 4.3 ms, sin error. Descubrimiento durante la caída: 258.2 ms. Relanzamiento
+  (start_platform idempotente): 899.9 ms. Resincronización: 5.6 ms — la entrada publicada
+  durante la caída ya estaba presente en la primera verificación tras el relanzamiento (una
+  réplica vecina empujó el estado durante la ventana de arranque; el nodo relanzado registró
+  STATE_MERGED con applied=8, el estado completo). Estado persistido en el nodo relanzado:
+  8 entradas — las 6 capacidades base (echo.text, math.add, math.sub, io.sleep, math.mul,
+  workflow.echo_math) más exp2.before y exp2.during; before_present=true, during_present=true.
+- **Conclusión:** la predicción se cumplió en su totalidad. El failover del cliente hace la
+  caída de un nodo transparente para publicar y descubrir, y el gossip reconstruye el nodo
+  relanzado sin intervención y sin pérdida de entradas. Queda establecida la garantía de
+  tolerancia a fallos del registro: ningún nodo único es punto único de fallo del servicio de
+  descubrimiento.
+- **Incertidumbre restante:** demuestra la reconciliación de un nodo relanzado con estado
+  vacío; no cubre la pérdida simultánea de los tres nodos (el estado en memoria se perdería y
+  los agentes vivos lo reconstruirían republicando — límite conocido declarado), ni el conflicto
+  LWW con escrituras concurrentes en dos nodos distintos durante la caída. La velocidad de
+  resincronización observada (5.6 ms) depende de que un par empujara durante la ventana de
+  arranque; con un par elegido al azar cada ronda, el peor caso razonable sigue siendo < 3 s.

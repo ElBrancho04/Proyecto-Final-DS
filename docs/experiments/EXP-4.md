@@ -29,11 +29,27 @@
   el piloto).
 - **Disparador del fallo:** fases A/B: sustitución de MathAgent por RejectAgent (kill del base +
   spawn bajo demanda); fase C: saturación por concurrencia (6 > 2, sin fallo externo inyectado).
-- **Evidencia recopilada:** `docs/evidence/exp4_overload_retries_<marca_de_tiempo>.jsonl`
+- **Evidencia recopilada:** `docs/evidence/exp4_overload_retries_20261201_040510.jsonl`
   (contadores de mensajes por idempotency_key, códigos de rechazo, duraciones, calibración).
-- **Resultado observado:** PENDIENTE.
-- **Conclusión:** PENDIENTE.
-- **Incertidumbre restante:** la mezcla exacta de respuestas y rechazos de la fase C es una
-  carrera y no se predice punto a punto; el experimento no mide latencias percentiles ni
-  sostenibilidad bajo carga prolongada (F16 sostenido). (Se completa tras la ejecución si surge
-  algo adicional.)
+- **Resultado observado:** fase A: reject OVERLOADED retryable con correlation_id; exactamente
+  4 mensajes en cap.math.add con una sola idempotency_key (traza completa: 4 BUS_REQUEST_SENT,
+  3 BUS_REQUEST_RETRY con esperas de 0.1/0.5/2.0 s, BUS_REQUEST_REJECT_EXHAUSTED con attempts=4,
+  último reject devuelto sin lanzar). fase B: tarea FAILED con attempt=3, exactamente 3 mensajes
+  con la key del paso, 2 STEP_RETRY, duración 11125.6 ms (dentro del rango previsto; la
+  variabilidad entre corridas confirma la dependencia del tick del orquestador frente a las
+  esperas de reintento). fase C: calibración del primer serve tras el spawn 1562.9 ms (< 3 s);
+  10 mensajes totales y 6 idempotency_keys distintas, exactamente como se predijo; 4 respuestas
+  y 2 rejects OVERLOADED (dentro del espacio previsto de 2 a 5 respuestas: la carrera entre el
+  drenaje del agente y los reintentos curó más solicitudes que en el piloto); request_failed=0.
+- **Conclusión:** la predicción se cumplió. La sobrecarga produce rechazos explícitos con código,
+  marca de reintento y correlation_id; la amplificación queda acotada exactamente como fue
+  diseñada — el bus amplifica 1+3 con la misma idempotency_key y devuelve el último reject sin
+  lanzar; el orquestador genera exactamente 3 mensajes (nunca 4) porque es la única capa de
+  reintento de sus pasos, y falla explícitamente; el reintento del llamador añade una capa
+  adicional acotada. El espacio de desenlaces de la fase C quedó validado (la mezcla exacta es
+  una carrera entre drenaje y reintentos, como se predijo).
+- **Incertidumbre restante:** la mezcla exacta de la fase C sigue siendo una carrera y no se
+  predice punto a punto; no se midieron latencias percentiles ni sostenibilidad bajo carga
+  prolongada (F16 sostenido). El efecto de la calibración (el primer serve tras el spawn tardó
+  ~1.5 s) sobre clientes que llegan antes de que el serving arranque quedó observado pero no
+  sistematizado.

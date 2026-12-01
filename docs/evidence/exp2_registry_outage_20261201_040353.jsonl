@@ -1,0 +1,7 @@
+{"ts": "2026-12-01T04:03:53", "experiment": "exp2", "observation": "baseline_converged", "capability": "exp2.before"}
+{"ts": "2026-12-01T04:03:53", "experiment": "exp2", "observation": "registry1_killed"}
+{"ts": "2026-12-01T04:03:53", "experiment": "exp2", "observation": "publish_during_outage_ms", "ms": 4.3}
+{"ts": "2026-12-01T04:03:53", "experiment": "exp2", "observation": "discover_during_outage_ms", "ms": 258.2}
+{"ts": "2026-12-01T04:03:54", "experiment": "exp2", "observation": "relaunch_completed_ms", "ms": 899.9}
+{"ts": "2026-12-01T04:03:54", "experiment": "exp2", "observation": "resync_convergence_ms", "ms": 5.6}
+{"ts": "2026-12-01T04:03:54", "experiment": "exp2", "observation": "resync_state", "before_present": true, "during_present": true, "total_entries": 8, "entries": ["01a2309e-be96-764b-bffd-aff0dbe5bc73:echo.text", "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e:math.add", "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e:math.sub", "01a2309e-c46c-7789-bb0b-efa019ed51ea:io.sleep", "01a2309e-c7cb-7955-91a2-be695e22373c:math.mul", "01a2309e-cb2b-7fef-a688-4525a4810401:workflow.echo_math", "01a230a1-b33d-7081-b8ad-a01f8ac9ee55:exp2.before", "01a230a1-b33d-7081-b8ad-a01f8ac9ee55:exp2.during"]}

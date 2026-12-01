@@ -1,0 +1,19 @@
+{"ts": "2026-12-01T04:08:25", "observation": "identity_reused", "same_agent_id": true, "heartbeat_renewed": true}
+{"ts": "2026-12-01T04:08:25", "observation": "scenario_ok", "scenario": "S1 identidad persistente"}
+{"ts": "2026-12-01T04:08:27", "observation": "gossip_replicated", "nodes": 3, "single_origin": true}
+{"ts": "2026-12-01T04:08:27", "observation": "scenario_ok", "scenario": "S2 publicación replicada (gossip)"}
+{"ts": "2026-12-01T04:08:28", "observation": "discovery_filters", "version": "2.0.0", "other_version_excluded": true, "tags_and_matched": true, "unknown_tag_excluded": true}
+{"ts": "2026-12-01T04:08:28", "observation": "scenario_ok", "scenario": "S3 descubrimiento por capacidad, versión y tags"}
+{"ts": "2026-12-01T04:08:29", "observation": "request_response", "type": "response", "payload": {"text": "demo"}, "has_correlation_id": true}
+{"ts": "2026-12-01T04:08:29", "observation": "scenario_ok", "scenario": "S4 request/response con correlation_id"}
+{"ts": "2026-12-01T04:08:38", "observation": "overload_reject", "code": "OVERLOADED", "retryable": true, "has_correlation_id": true}
+{"ts": "2026-12-01T04:08:41", "observation": "math_restored", "result": 7}
+{"ts": "2026-12-01T04:08:41", "observation": "scenario_ok", "scenario": "S5 rechazo explícito con sobrecarga"}
+{"ts": "2026-12-01T04:08:59", "observation": "instance_replacement", "state": "COMPLETED", "attempt": 2, "output": {"result": 12}, "reassigned": true}
+{"ts": "2026-12-01T04:08:59", "observation": "scenario_ok", "scenario": "S6 reemplazo de instancia en mitad de flujo"}
+{"ts": "2026-12-01T04:09:11", "observation": "multi_step_workflow", "state": "COMPLETED", "output": {"result": 21}, "steps": ["echo.text", "math.add", "math.mul"], "events": ["TASK_CREATED", "STEP_STARTED", "STEP_DONE", "STEP_STARTED", "STEP_DONE", "STEP_STARTED", "STEP_DONE", "TASK_COMPLETED"]}
+{"ts": "2026-12-01T04:09:11", "observation": "scenario_ok", "scenario": "S7 flujo multi-paso con historial"}
+{"ts": "2026-12-01T04:09:13", "observation": "registry_failover", "resync_ms": 1725.6, "entries": 13}
+{"ts": "2026-12-01T04:09:13", "observation": "scenario_ok", "scenario": "S8 caída de nodo de registro y resincronización"}
+{"ts": "2026-12-01T04:09:14", "observation": "auth_and_replay", "auth_errors": 2, "deactivated_rejected": true, "replay_accepted": true}
+{"ts": "2026-12-01T04:09:14", "observation": "scenario_ok", "scenario": "S9 autenticación y observación de replay"}

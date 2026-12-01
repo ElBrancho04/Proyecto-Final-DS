@@ -1,0 +1,95 @@
+2026-12-01 04:00:23,479	WARNING authentication_token_setup.py:85 -- Token authentication is enabled for this Ray cluster. Set RAY_AUTH_MODE=disabled to opt out. For more information, see https://docs.ray.io/en/latest/ray-security/token-auth.html
+Usage stats collection is disabled.
+
+[37mLocal node IP[39m: [1m192.168.1.104[22m
+
+[32m--------------------[39m
+[32mRay runtime started.[39m
+[32m--------------------[39m
+
+[36mNext steps[39m
+  [2mNote: The following commands are intended for use on[22m
+  [2mthe head node or within the cluster network.[22m
+  
+  To add another node to this Ray cluster, run
+  [1m  ray start --address='192.168.1.104:6379'[22m
+  
+  To connect to this Ray cluster:
+    [35mimport[39m[26m ray
+    ray[35m.[39m[26minit()
+  
+  To submit a Ray job using the Ray Jobs CLI:
+  [1m  RAY_API_SERVER_ADDRESS='http://127.0.0.1:8265' ray job submit --working-dir . -- python my_script.py[22m
+  
+  See https://docs.ray.io/en/latest/cluster/running-applications/job-submission/index.html 
+  for more information on submitting Ray jobs to the Ray cluster.
+  
+  To terminate the Ray runtime, run
+  [1m  ray stop[22m
+  
+  To view the status of the cluster, use
+    [1mray status[22m[26m
+  
+  To monitor and debug Ray, view the dashboard at 
+    [1m127.0.0.1:8265[22m[26m
+  
+  [4mIf connection to the dashboard fails, check your firewall settings and network configuration.[24m
+python3 -m runtime.bootstrap
+2026-12-01 04:00:32,701	INFO worker.py:1841 -- Connecting to existing Ray cluster at address: 192.168.1.104:6379...
+2026-12-01 04:00:32,701	WARNING authentication_token_setup.py:85 -- Token authentication is enabled for this Ray cluster. Set RAY_AUTH_MODE=disabled to opt out. For more information, see https://docs.ray.io/en/latest/ray-security/token-auth.html
+2026-12-01 04:00:32,725	INFO worker.py:2029 -- Connected to Ray cluster. View the dashboard at [1m[32mhttp://127.0.0.1:8265 [39m[22m
+{"event": "START_PLATFORM", "actor": "bootstrap", "correlation_id": "N/A"}
+{"event": "ACTOR_CREATED", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "broker"}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "broker", "pid": 36139, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+{"event": "ACTOR_CREATED", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "identity"}
+[36m(BrokerService pid=36139)[0m {"event": "BROKER_INITIALIZED", "actor": "broker", "correlation_id": "N/A", "db_path": "/home/abraham/proyectos/ds/Proyecto-Final-DS/data/broker.db"}
+[36m(BrokerService pid=36139)[0m {"event": "BROKER_STARTED", "actor": "broker", "correlation_id": "N/A"}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "identity", "pid": 36135, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+{"event": "ACTOR_CREATED", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry1"}
+{"event": "ACTOR_CREATED", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry2"}
+{"event": "ACTOR_CREATED", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry3"}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry1", "pid": 36138, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry2", "pid": 36133, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+[36m(RegistryNodeActor pid=36138)[0m {"event": "REGISTRY_NODE_STARTED", "actor": "registry1", "correlation_id": "N/A", "peers": ["registry2", "registry3"]}
+[36m(RegistryNodeActor pid=36133)[0m {"event": "REGISTRY_NODE_STARTED", "actor": "registry2", "correlation_id": "N/A", "peers": ["registry1", "registry3"]}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry3", "pid": 36134, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+{"event": "ACTOR_CREATED", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "orchestrator"}
+[36m(RegistryNodeActor pid=36134)[0m {"event": "REGISTRY_NODE_STARTED", "actor": "registry3", "correlation_id": "N/A", "peers": ["registry1", "registry2"]}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "orchestrator", "pid": 36132, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+[36m(OrchestratorActor pid=36132)[0m {"event": "ORCHESTRATOR_LOOP_STARTED", "actor": "orchestrator", "correlation_id": "N/A", "resumed_tasks": 0}
+{"event": "AGENT_SPAWNED", "actor": "launch_agents", "correlation_id": "agent-echo-base", "agent_type": "echo", "actor_name": "agent-echo-base", "instance_id": "base"}
+[36m(IdentityActor pid=36135)[0m {"event": "AGENT_REGISTERED", "actor": "identity", "correlation_id": "01a2309e-be96-764b-bffd-aff0dbe5bc73", "agent_id": "01a2309e-be96-764b-bffd-aff0dbe5bc73", "name": "echo"}
+[36m(RegistryNodeActor pid=36138)[0m {"event": "CAPABILITY_PUBLISHED", "actor": "registry1", "correlation_id": "01a2309e-be96-764b-bffd-aff0dbe5bc73", "agent_id": "01a2309e-be96-764b-bffd-aff0dbe5bc73", "capability_id": "echo.text", "instance_id": "base"}
+[36m(AgentRunner pid=36136)[0m {"event": "AGENT_IDENTITY_CREATED", "actor": "echo", "correlation_id": "01a2309e-be96-764b-bffd-aff0dbe5bc73", "agent_id": "01a2309e-be96-764b-bffd-aff0dbe5bc73"}
+[36m(AgentRunner pid=36136)[0m {"event": "AGENT_STARTED", "actor": "echo", "correlation_id": "01a2309e-be96-764b-bffd-aff0dbe5bc73", "agent_id": "01a2309e-be96-764b-bffd-aff0dbe5bc73", "instance_id": "base", "capabilities": ["echo.text"]}
+[36m(IdentityActor pid=36135)[0m {"event": "AGENT_REGISTERED", "actor": "identity", "correlation_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "agent_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "name": "math"}
+[36m(RegistryNodeActor pid=36138)[0m {"event": "CAPABILITY_PUBLISHED", "actor": "registry1", "correlation_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "agent_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "capability_id": "math.add", "instance_id": "base"}
+[36m(AgentRunner pid=36137)[0m {"event": "AGENT_IDENTITY_CREATED", "actor": "math", "correlation_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "agent_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e"}
+{"event": "AGENT_SPAWNED", "actor": "launch_agents", "correlation_id": "agent-math-base", "agent_type": "math", "actor_name": "agent-math-base", "instance_id": "base"}
+[36m(RegistryNodeActor pid=36133)[0m {"event": "CAPABILITY_PUBLISHED", "actor": "registry2", "correlation_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "agent_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "capability_id": "math.sub", "instance_id": "base"}
+[36m(AgentRunner pid=36137)[0m {"event": "AGENT_STARTED", "actor": "math", "correlation_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "agent_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "instance_id": "base", "capabilities": ["math.add", "math.sub"]}
+[36m(RegistryNodeActor pid=36134)[0m {"event": "STATE_MERGED", "actor": "registry3", "correlation_id": "N/A", "applied": 2}
+[36m(RegistryNodeActor pid=36134)[0m {"event": "STATE_MERGED", "actor": "registry3", "correlation_id": "N/A", "applied": 1}
+[36m(RegistryNodeActor pid=36133)[0m {"event": "STATE_MERGED", "actor": "registry2", "correlation_id": "N/A", "applied": 2}
+{"event": "AGENT_SPAWNED", "actor": "launch_agents", "correlation_id": "agent-slow-base", "agent_type": "slow", "actor_name": "agent-slow-base", "instance_id": "base"}
+[36m(IdentityActor pid=36135)[0m {"event": "AGENT_REGISTERED", "actor": "identity", "correlation_id": "01a2309e-c46c-7789-bb0b-efa019ed51ea", "agent_id": "01a2309e-c46c-7789-bb0b-efa019ed51ea", "name": "slow"}
+[36m(RegistryNodeActor pid=36138)[0m {"event": "CAPABILITY_PUBLISHED", "actor": "registry1", "correlation_id": "01a2309e-c46c-7789-bb0b-efa019ed51ea", "agent_id": "01a2309e-c46c-7789-bb0b-efa019ed51ea", "capability_id": "io.sleep", "instance_id": "base"}
+[36m(AgentRunner pid=36509)[0m {"event": "AGENT_IDENTITY_CREATED", "actor": "slow", "correlation_id": "01a2309e-c46c-7789-bb0b-efa019ed51ea", "agent_id": "01a2309e-c46c-7789-bb0b-efa019ed51ea"}
+[36m(AgentRunner pid=36509)[0m {"event": "AGENT_STARTED", "actor": "slow", "correlation_id": "01a2309e-c46c-7789-bb0b-efa019ed51ea", "agent_id": "01a2309e-c46c-7789-bb0b-efa019ed51ea", "instance_id": "base", "capabilities": ["io.sleep"]}
+[36m(RegistryNodeActor pid=36134)[0m {"event": "STATE_MERGED", "actor": "registry3", "correlation_id": "N/A", "applied": 1}
+[36m(RegistryNodeActor pid=36138)[0m {"event": "STATE_MERGED", "actor": "registry1", "correlation_id": "N/A", "applied": 1}
+[36m(RegistryNodeActor pid=36133)[0m {"event": "STATE_MERGED", "actor": "registry2", "correlation_id": "N/A", "applied": 1}
+{"event": "AGENT_SPAWNED", "actor": "launch_agents", "correlation_id": "agent-failover-base", "agent_type": "failover", "actor_name": "agent-failover-base", "instance_id": "base"}
+[36m(IdentityActor pid=36135)[0m {"event": "AGENT_REGISTERED", "actor": "identity", "correlation_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "agent_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "name": "failover"}
+[36m(RegistryNodeActor pid=36138)[0m {"event": "CAPABILITY_PUBLISHED", "actor": "registry1", "correlation_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "agent_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "capability_id": "math.mul", "instance_id": "base"}
+[36m(AgentRunner pid=36568)[0m {"event": "AGENT_IDENTITY_CREATED", "actor": "failover", "correlation_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "agent_id": "01a2309e-c7cb-7955-91a2-be695e22373c"}
+[36m(AgentRunner pid=36568)[0m {"event": "AGENT_STARTED", "actor": "failover", "correlation_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "agent_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "instance_id": "base", "capabilities": ["math.mul"]}
+[36m(RegistryNodeActor pid=36134)[0m {"event": "STATE_MERGED", "actor": "registry3", "correlation_id": "N/A", "applied": 1}
+[36m(RegistryNodeActor pid=36133)[0m {"event": "STATE_MERGED", "actor": "registry2", "correlation_id": "N/A", "applied": 1}
+{"event": "AGENT_SPAWNED", "actor": "launch_agents", "correlation_id": "agent-workflow-base", "agent_type": "workflow", "actor_name": "agent-workflow-base", "instance_id": "base"}
+{"event": "PLATFORM_READY", "actor": "bootstrap", "correlation_id": "N/A", "services": ["identity", "registry1", "registry2", "registry3", "broker", "orchestrator"], "base_agents": ["echo", "math", "slow", "failover", "workflow"]}
+Plataforma levantada con éxito en Ray.
+[36m(IdentityActor pid=36135)[0m {"event": "AGENT_REGISTERED", "actor": "identity", "correlation_id": "01a2309e-cb2b-7fef-a688-4525a4810401", "agent_id": "01a2309e-cb2b-7fef-a688-4525a4810401", "name": "workflow"}
+[36m(RegistryNodeActor pid=36138)[0m {"event": "CAPABILITY_PUBLISHED", "actor": "registry1", "correlation_id": "01a2309e-cb2b-7fef-a688-4525a4810401", "agent_id": "01a2309e-cb2b-7fef-a688-4525a4810401", "capability_id": "workflow.echo_math", "instance_id": "base"}
+[36m(AgentRunner pid=36622)[0m {"event": "AGENT_IDENTITY_CREATED", "actor": "workflow", "correlation_id": "01a2309e-cb2b-7fef-a688-4525a4810401", "agent_id": "01a2309e-cb2b-7fef-a688-4525a4810401"}
+[36m(AgentRunner pid=36622)[0m {"event": "AGENT_STARTED", "actor": "workflow", "correlation_id": "01a2309e-cb2b-7fef-a688-4525a4810401", "agent_id": "01a2309e-cb2b-7fef-a688-4525a4810401", "instance_id": "base", "capabilities": ["workflow.echo_math"]}

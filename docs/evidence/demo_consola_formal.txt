@@ -1,0 +1,77 @@
+PYTHONPATH=. python3 scripts/demo.py
+2026-12-01 04:08:23,844	INFO worker.py:1841 -- Connecting to existing Ray cluster at address: 192.168.1.104:6379...
+2026-12-01 04:08:23,844	WARNING authentication_token_setup.py:85 -- Token authentication is enabled for this Ray cluster. Set RAY_AUTH_MODE=disabled to opt out. For more information, see https://docs.ray.io/en/latest/ray-security/token-auth.html
+2026-12-01 04:08:23,862	INFO worker.py:2029 -- Connected to Ray cluster. View the dashboard at [1m[32mhttp://127.0.0.1:8265 [39m[22m
+[DEMO] inicio — evidencia: docs/evidence/demo_20261201_040823.jsonl
+[36m(AgentRunner pid=39987)[0m {"event": "AGENT_IDENTITY_CREATED", "actor": "echo", "correlation_id": "01a230a5-d780-72a2-8d1d-1c66be41e16e", "agent_id": "01a230a5-d780-72a2-8d1d-1c66be41e16e"}
+[36m(AgentRunner pid=39987)[0m {"event": "AGENT_STARTED", "actor": "echo", "correlation_id": "01a230a5-d780-72a2-8d1d-1c66be41e16e", "agent_id": "01a230a5-d780-72a2-8d1d-1c66be41e16e", "instance_id": "d1", "capabilities": ["echo.text"]}
+{"event": "AGENT_SPAWNED", "actor": "launch_agents", "correlation_id": "agent-echo-d1", "agent_type": "echo", "actor_name": "agent-echo-d1", "instance_id": "d1"}
+{"event": "AGENT_KILLED", "actor": "launch_agents", "correlation_id": "agent-echo-d1", "actor_name": "agent-echo-d1"}
+{"event": "AGENT_SPAWNED", "actor": "launch_agents", "correlation_id": "agent-echo-d1", "agent_type": "echo", "actor_name": "agent-echo-d1", "instance_id": "d1"}
+{"event": "ACTOR_KILLED", "actor": "launch_agents", "correlation_id": "agent-echo-d1", "actor_name": "agent-echo-d1"}
+[OK]    S1 identidad persistente
+[36m(AgentRunner pid=40047)[0m {"event": "AGENT_IDENTITY_REUSED", "actor": "echo", "correlation_id": "01a230a5-d780-72a2-8d1d-1c66be41e16e", "agent_id": "01a230a5-d780-72a2-8d1d-1c66be41e16e"}
+[36m(AgentRunner pid=40047)[0m {"event": "AGENT_STARTED", "actor": "echo", "correlation_id": "01a230a5-d780-72a2-8d1d-1c66be41e16e", "agent_id": "01a230a5-d780-72a2-8d1d-1c66be41e16e", "instance_id": "d1", "capabilities": ["echo.text"]}
+[OK]    S2 publicación replicada (gossip)
+[OK]    S3 descubrimiento por capacidad, versión y tags
+{"event": "BUS_REQUEST_SENT", "actor": "bus:client-01a230a5-d485-7f89-b7d0-80a1f5d88269", "correlation_id": "75e71836-01f2-4660-966f-e7ee4cf4a07d", "capability": "echo.text", "attempt": 1, "idempotency_key": "5bb04569-567a-434b-b47e-58797e08da98"}
+[OK]    S4 request/response con correlation_id
+{"event": "ACTOR_KILLED", "actor": "launch_agents", "correlation_id": "agent-math-base", "actor_name": "agent-math-base"}
+{"event": "AGENT_SPAWNED", "actor": "launch_agents", "correlation_id": "agent-reject-d5", "agent_type": "reject", "actor_name": "agent-reject-d5", "instance_id": "d5"}
+[36m(AgentRunner pid=40151)[0m {"event": "AGENT_IDENTITY_REUSED", "actor": "reject", "correlation_id": "01a230a2-e53b-7714-ad56-d49fd3978392", "agent_id": "01a230a2-e53b-7714-ad56-d49fd3978392"}
+[36m(AgentRunner pid=40151)[0m {"event": "AGENT_STARTED", "actor": "reject", "correlation_id": "01a230a2-e53b-7714-ad56-d49fd3978392", "agent_id": "01a230a2-e53b-7714-ad56-d49fd3978392", "instance_id": "d5", "capabilities": ["math.add"]}
+{"event": "BUS_REQUEST_SENT", "actor": "bus:client-01a230a5-d485-7f89-b7d0-80a1f5d88269", "correlation_id": "7a4ac0ce-e9b7-45b4-9526-f25cc0ba63e5", "capability": "math.add", "attempt": 1, "idempotency_key": "0b404bc1-4fcf-4803-ab76-4b2ad30f240a"}
+{"event": "BUS_REQUEST_RETRY", "actor": "bus:client-01a230a5-d485-7f89-b7d0-80a1f5d88269", "correlation_id": "7a4ac0ce-e9b7-45b4-9526-f25cc0ba63e5", "backoff_s": 0.1, "reason": "REJECT_RETRYABLE"}
+{"event": "BUS_REQUEST_SENT", "actor": "bus:client-01a230a5-d485-7f89-b7d0-80a1f5d88269", "correlation_id": "ac02eecd-b9e0-43d2-af69-98a4b929a625", "capability": "math.add", "attempt": 2, "idempotency_key": "0b404bc1-4fcf-4803-ab76-4b2ad30f240a"}
+{"event": "BUS_REQUEST_RETRY", "actor": "bus:client-01a230a5-d485-7f89-b7d0-80a1f5d88269", "correlation_id": "ac02eecd-b9e0-43d2-af69-98a4b929a625", "backoff_s": 0.5, "reason": "REJECT_RETRYABLE"}
+{"event": "BUS_REQUEST_SENT", "actor": "bus:client-01a230a5-d485-7f89-b7d0-80a1f5d88269", "correlation_id": "679d90da-5467-4623-9d48-c323c92922d4", "capability": "math.add", "attempt": 3, "idempotency_key": "0b404bc1-4fcf-4803-ab76-4b2ad30f240a"}
+{"event": "BUS_REQUEST_RETRY", "actor": "bus:client-01a230a5-d485-7f89-b7d0-80a1f5d88269", "correlation_id": "679d90da-5467-4623-9d48-c323c92922d4", "backoff_s": 2.0, "reason": "REJECT_RETRYABLE"}
+{"event": "BUS_REQUEST_SENT", "actor": "bus:client-01a230a5-d485-7f89-b7d0-80a1f5d88269", "correlation_id": "b4ffb0b2-fb27-4fa1-9ae7-ac7a2a406bc2", "capability": "math.add", "attempt": 4, "idempotency_key": "0b404bc1-4fcf-4803-ab76-4b2ad30f240a"}
+{"event": "BUS_REQUEST_REJECT_EXHAUSTED", "actor": "bus:client-01a230a5-d485-7f89-b7d0-80a1f5d88269", "correlation_id": "b4ffb0b2-fb27-4fa1-9ae7-ac7a2a406bc2", "capability": "math.add", "attempts": 4, "idempotency_key": "0b404bc1-4fcf-4803-ab76-4b2ad30f240a"}
+{"event": "ACTOR_KILLED", "actor": "launch_agents", "correlation_id": "agent-reject-d5", "actor_name": "agent-reject-d5"}
+[36m(AgentRunner pid=40271)[0m {"event": "AGENT_IDENTITY_REUSED", "actor": "math", "correlation_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "agent_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e"}
+{"event": "AGENT_SPAWNED", "actor": "launch_agents", "correlation_id": "agent-math-base", "agent_type": "math", "actor_name": "agent-math-base", "instance_id": "base"}
+[36m(AgentRunner pid=40271)[0m {"event": "AGENT_STARTED", "actor": "math", "correlation_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "agent_id": "01a2309e-c0e1-7f4f-b9af-cdd5fba1426e", "instance_id": "base", "capabilities": ["math.add", "math.sub"]}
+{"event": "BUS_REQUEST_SENT", "actor": "bus:client-01a230a5-d485-7f89-b7d0-80a1f5d88269", "correlation_id": "3f78f020-6e95-470e-94ff-7b8b9411b998", "capability": "math.add", "attempt": 1, "idempotency_key": "83b8befe-b721-444e-9d59-4998e4f27022"}
+[OK]    S5 rechazo explícito con sobrecarga
+{"event": "ACTOR_KILLED", "actor": "launch_agents", "correlation_id": "agent-failover-base", "actor_name": "agent-failover-base"}
+{"event": "AGENT_SPAWNED", "actor": "launch_agents", "correlation_id": "agent-failover-d6", "agent_type": "failover", "actor_name": "agent-failover-d6", "instance_id": "d6"}
+[36m(AgentRunner pid=40406)[0m {"event": "AGENT_IDENTITY_REUSED", "actor": "failover", "correlation_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "agent_id": "01a2309e-c7cb-7955-91a2-be695e22373c"}
+[36m(AgentRunner pid=40406)[0m {"event": "AGENT_STARTED", "actor": "failover", "correlation_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "agent_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "instance_id": "d6", "capabilities": ["math.mul"]}
+[36m(AgentRunner pid=40406)[0m {"event": "BUS_IDEMPOTENCY_HIT", "actor": "bus:01a2309e-c7cb-7955-91a2-be695e22373c", "correlation_id": "388235b1-d769-4513-b447-4527bea9d857", "idempotency_key": "81aa4b38-7c4e-4dd0-ae73-1e13472299ce:step-1-61b87e88"}
+{"event": "ACTOR_KILLED", "actor": "launch_agents", "correlation_id": "agent-failover-d6", "actor_name": "agent-failover-d6"}
+{"event": "AGENT_SPAWNED", "actor": "launch_agents", "correlation_id": "agent-failover-base", "agent_type": "failover", "actor_name": "agent-failover-base", "instance_id": "base"}
+[OK]    S6 reemplazo de instancia en mitad de flujo
+[36m(AgentRunner pid=40487)[0m {"event": "AGENT_IDENTITY_REUSED", "actor": "failover", "correlation_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "agent_id": "01a2309e-c7cb-7955-91a2-be695e22373c"}
+[36m(AgentRunner pid=40487)[0m {"event": "AGENT_STARTED", "actor": "failover", "correlation_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "agent_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "instance_id": "base", "capabilities": ["math.mul"]}
+[OK]    S7 flujo multi-paso con historial
+{"event": "ACTOR_KILLED", "actor": "launch_agents", "correlation_id": "registry1", "actor_name": "registry1"}
+{"event": "START_PLATFORM", "actor": "bootstrap", "correlation_id": "N/A"}
+{"event": "ACTOR_ALREADY_EXISTS", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "broker"}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "broker", "pid": 36139, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+{"event": "ACTOR_ALREADY_EXISTS", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "identity"}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "identity", "pid": 36135, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+{"event": "ACTOR_CREATED", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry1"}
+{"event": "ACTOR_ALREADY_EXISTS", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry2"}
+{"event": "ACTOR_ALREADY_EXISTS", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry3"}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry1", "pid": 40622, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry2", "pid": 36133, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "registry3", "pid": 36134, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+{"event": "ACTOR_ALREADY_EXISTS", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "orchestrator"}
+{"event": "ACTOR_READY", "actor": "bootstrap", "correlation_id": "N/A", "actor_name": "orchestrator", "pid": 36132, "node_id": "1fb58e8c9386101ca85be044102d2a04a5c51fb8f5cfab5840c14802"}
+{"event": "AGENT_ALREADY_RUNNING", "actor": "launch_agents", "correlation_id": "agent-echo-base", "actor_name": "agent-echo-base"}
+{"event": "AGENT_ALREADY_RUNNING", "actor": "launch_agents", "correlation_id": "agent-math-base", "actor_name": "agent-math-base"}
+{"event": "AGENT_ALREADY_RUNNING", "actor": "launch_agents", "correlation_id": "agent-slow-base", "actor_name": "agent-slow-base"}
+{"event": "AGENT_ALREADY_RUNNING", "actor": "launch_agents", "correlation_id": "agent-failover-base", "actor_name": "agent-failover-base"}
+{"event": "AGENT_ALREADY_RUNNING", "actor": "launch_agents", "correlation_id": "agent-workflow-base", "actor_name": "agent-workflow-base"}
+{"event": "PLATFORM_READY", "actor": "bootstrap", "correlation_id": "N/A", "services": ["identity", "registry1", "registry2", "registry3", "broker", "orchestrator"], "base_agents": ["echo", "math", "slow", "failover", "workflow"]}
+[36m(RegistryNodeActor pid=40622)[0m {"event": "REGISTRY_NODE_STARTED", "actor": "registry1", "correlation_id": "N/A", "peers": ["registry2", "registry3"]}
+[OK]    S8 caída de nodo de registro y resincronización
+[36m(RegistryNodeActor pid=40622)[0m {"event": "STATE_MERGED", "actor": "registry1", "correlation_id": "N/A", "applied": 13}
+[36m(RegistryNodeActor pid=40622)[0m {"event": "AUTH_ERROR", "actor": "registry1", "correlation_id": "01a230a6-97ca-7df6-b241-1ac1265fe7d8", "agent_id": "01a230a6-97ca-7df6-b241-1ac1265fe7d8", "operation": "publish", "error": "Token expirado"}
+[36m(RegistryNodeActor pid=40622)[0m {"event": "LEASE_RENEWED", "actor": "registry1", "correlation_id": "01a2309e-be96-764b-bffd-aff0dbe5bc73", "agent_id": "01a2309e-be96-764b-bffd-aff0dbe5bc73", "load": 0.0}
+[OK]    S9 autenticación y observación de replay
+
+9/9 escenarios superados.
+[36m(RegistryNodeActor pid=40622)[0m {"event": "CAPABILITY_PUBLISHED", "actor": "registry1", "correlation_id": "01a230a6-97ca-7df6-b241-1ac1265fe7d8", "agent_id": "01a230a6-97ca-7df6-b241-1ac1265fe7d8", "capability_id": "demo.auth", "instance_id": "d9"}
+[36m(RegistryNodeActor pid=40622)[0m {"event": "LEASE_RENEWED", "actor": "registry1", "correlation_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "agent_id": "01a2309e-c7cb-7955-91a2-be695e22373c", "load": 0.0}

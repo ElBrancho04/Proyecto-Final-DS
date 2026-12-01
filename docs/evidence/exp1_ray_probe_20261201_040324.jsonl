@@ -1,0 +1,9 @@
+{"ts": "2026-12-01T04:03:25", "observation": "actor_created", "pid": 37509}
+{"ts": "2026-12-01T04:03:26", "observation": "pending_call_after_kill", "outcome": "ActorDiedError", "detection_ms": 3.0}
+{"ts": "2026-12-01T04:03:26", "observation": "cached_handle_call_after_kill", "outcome": "ActorDiedError"}
+{"ts": "2026-12-01T04:03:26", "observation": "actor_name_after_kill", "outcome": "libre"}
+{"ts": "2026-12-01T04:03:28", "observation": "actor_name_after_kill_2s", "outcome": "libre"}
+{"ts": "2026-12-01T04:03:28", "observation": "actor_recreated_same_name", "pid": 37592}
+{"ts": "2026-12-01T04:03:28", "observation": "stale_handle_after_recreate", "outcome": "ActorDiedError"}
+{"ts": "2026-12-01T04:03:28", "observation": "fresh_handle_after_recreate", "outcome": "ok"}
+{"ts": "2026-12-01T04:03:32", "observation": "cleanup", "name_freed": true}

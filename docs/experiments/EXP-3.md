@@ -33,11 +33,40 @@
 - **Disparador del fallo:** kill del agente primario verificado con el mensaje IN_FLIGHT (sondeo
   del broker); corrida B: kill adicional del reemplazo inmediatamente después de completar la
   tarea, antes de la reentrega.
-- **Evidencia recopilada:** `docs/evidence/exp3_agent_failure_<marca_de_tiempo>.jsonl` — incluye
+- **Evidencia recopilada:** `docs/evidence/exp3_agent_failure_20261201_040354.jsonl` — incluye
   el estado persistido del orquestador (persisted_task: steps, attempts y task_events completos).
-- **Resultado observado:** PENDIENTE.
-- **Conclusión:** PENDIENTE.
-- **Incertidumbre restante:** demuestra la reentrega y la idempotencia ante un consumidor muerto
-  y una reentrega; no mide reentregas múltiples encadenadas ni el efecto con varios consumidores
-  competidores de la misma cola. Si la anomalía del listado se reproduce, su causa queda sin
-  explicar por este experimento. (Se completa tras la ejecución si surge algo adicional.)
+- **Resultado observado:** ambas corridas COMPLETED con attempt=2 y la idempotency_key del paso
+  estable ({task_id}:{step_id}). Kill verificado con el mensaje en IN_FLIGHT (a 2244 ms y
+  2679 ms de crear la tarea). STEP_RETRY a 11931 ms y 12195 ms (dentro de lo previsto). El
+  estado persistido del orquestador (persisted_task) muestra la secuencia completa y ordenada
+  TASK_CREATED → STEP_STARTED → STEP_RETRY (con el error del intento 1 persistido en el paso) →
+  STEP_REASSIGNED → STEP_DONE (candidate_agent_id del reemplazo) → TASK_COMPLETED, y el mismo
+  idempotency_key en todos los eventos del paso. Reentrega: corrida A redelivery_ms=10537
+  (outcome absorbed, BUS_IDEMPOTENCY_HIT con la clave del paso); corrida B redelivery_ms=17672
+  (outcome reexecuted por el consumidor con caché fría); delta B−A = 7135 ms, dentro del margen
+  previsto (6 s ± 1.5 s) y consistente con la duración del handler re-ejecutado (6 s de sleep
+  más ciclos de sondeo).
+  La anomalía del listado de respuestas se reprodujo (corrida A: 1 fila; corrida B: 2) y el
+  diagnóstico sin filtro permitió explicarla: la republicación de una respuesta servida desde la
+  caché de idempotencia reutiliza el message_id de la respuesta original (la copia solo cambia
+  el correlation_id), y el broker almacena con INSERT OR REPLACE por message_id — ambas
+  publicaciones colapsan en una sola fila, sobrescribiendo incluso su estado (ACKED → PENDING).
+  En la corrida A el reemplazo sobrevivió a la reentrega y su cache-hit aplastó la fila de la
+  respuesta del intento 2; en la corrida B el reemplazo murió antes de la reentrega, no hubo
+  cache-hit y las dos filas existen como se diseñó.
+- **Conclusión:** las afirmaciones se cumplieron: la entrega es at-least-once (el mensaje
+  sobrevivió al crash y se reentregó tras el visibility timeout), el orquestador es la única
+  capa de reintento con clave estable, la reentrega ante caché viva se absorbe sin re-ejecución
+  y ante caché fría se re-ejecuta (límite conocido de la caché por proceso, con el costo
+  medido: ~7 s adicionales), y el flujo completa tras el reemplazo. Se descubrió y explicó un
+  efecto colateral no previsto: la republicación de respuestas cacheadas colapsa filas en el
+  store del broker por reutilizar el message_id. Es benigno para la entrega (las respuestas se
+  corresponden por correlation_id y los duplicados son tolerados por at-least-once), pero
+  degrada la auditabilidad del log de respuestas y, en una ventana de timing estrecha, podría
+  sobrescribir una respuesta aún no consumida de otra correlación (costaría un intento del
+  orquestador).
+- **Incertidumbre restante:** no se midieron reentregas múltiples encadenadas ni el efecto con
+  varios consumidores competidores de la misma cola. El mecanismo de colapso por message_id
+  quedó caracterizado y explicado, pero su ventana de carrera (sobrescritura de una respuesta
+  pendiente de otra correlación) no se provocó deliberadamente; la corrección propuesta (message_id
+  nuevo en la republicación de respuestas cacheadas) se deja para el rediseño nativo de la Fase 2.
