@@ -2,7 +2,7 @@ import os
 import sqlite3
 from typing import Any, Dict, List, Optional
 
-from common.ids import now_iso
+from common.errors import PlatformError
 
 STATUS_ACTIVE = "active"
 STATUS_DEACTIVATED = "deactivated"
@@ -57,14 +57,8 @@ class IdentityStore:
             "updated_at": row["updated_at"],
         }
 
-    def insert_agent(
-        self,
-        agent_id: str,
-        name: Optional[str] = None,
-        status: str = STATUS_ACTIVE,
-    ) -> Dict[str, Any]:
-        """Inserta una identidad y devuelve el registro almacenado."""
-        now = now_iso()
+    def insert_row(self, row: Dict[str, Any]) -> None:
+        """Inserta una fila precomputada de identidad."""
         conn = self._get_connection()
         try:
             conn.execute(
@@ -72,13 +66,18 @@ class IdentityStore:
                 INSERT INTO agents (agent_id, name, status, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (agent_id, name, status, now, now),
+                (
+                    row["agent_id"],
+                    row["name"],
+                    row["status"],
+                    row["created_at"],
+                    row["updated_at"],
+                ),
             )
             conn.commit()
         finally:
             if self._persistent_conn is None:
                 conn.close()
-        return {"agent_id": agent_id, "name": name, "status": status, "created_at": now, "updated_at": now}
 
     def get_agent(self, agent_id: str) -> Optional[Dict[str, Any]]:
         """Devuelve la identidad, o None si no existe."""
@@ -103,18 +102,65 @@ class IdentityStore:
                 conn.close()
         return [self._row_to_agent(r) for r in rows]
 
-    def set_status(self, agent_id: str, status: str) -> bool:
-        """Cambia el estado de una identidad; False si el agente no existe."""
-        now = now_iso()
+    def set_status_row(self, agent_id: str, status: str, updated_at: str) -> bool:
+        """Cambia el estado con updated_at precomputado; False si el agente no existe."""
         conn = self._get_connection()
         try:
             cur = conn.cursor()
             cur.execute(
                 "UPDATE agents SET status = ?, updated_at = ? WHERE agent_id = ?",
-                (status, now, agent_id),
+                (status, updated_at, agent_id),
             )
             conn.commit()
             return cur.rowcount > 0
+        finally:
+            if self._persistent_conn is None:
+                conn.close()
+
+    def apply_transition(self, transition: Dict[str, Any]) -> None:
+        """Aplica una transición de replicación a nivel de fila."""
+        op = transition.get("op") if isinstance(transition, dict) else None
+        if op == "insert_row":
+            self.insert_row(transition["row"])
+        elif op == "set_status":
+            self.set_status_row(
+                transition["agent_id"],
+                transition["status"],
+                transition["updated_at"],
+            )
+        else:
+            raise PlatformError(
+                "INVALID_PAYLOAD", f"Operación de transición desconocida: {op}"
+            )
+
+    def snapshot(self) -> Dict[str, Any]:
+        """Retorna todas las filas de identidad como snapshot serializable."""
+        return {"agents": self.list_agents()}
+
+    def restore_snapshot(self, snapshot: Dict[str, Any]) -> None:
+        """Reemplaza el contenido de la tabla con las filas del snapshot."""
+        agents = snapshot.get("agents", [])
+        conn = self._get_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute("DELETE FROM agents")
+            cur.executemany(
+                """
+                INSERT INTO agents (agent_id, name, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        row["agent_id"],
+                        row["name"],
+                        row["status"],
+                        row["created_at"],
+                        row["updated_at"],
+                    )
+                    for row in agents
+                ],
+            )
+            conn.commit()
         finally:
             if self._persistent_conn is None:
                 conn.close()

@@ -1,16 +1,16 @@
 import os
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import ray
 
 from common.config import JWT_SECRET, RAY_NAMESPACE
 from common.errors import PlatformError
-from common.ids import new_agent_id
+from common.ids import new_agent_id, now_iso
 from common.logging import log_event
 from common.models import Claims
 from identity.jwt_utils import issue_jwt, verify_jwt
-from identity.store import STATUS_ACTIVE, IdentityStore
+from identity.store import STATUS_ACTIVE, STATUS_DEACTIVATED, IdentityStore
 
 
 class IdentityService:
@@ -38,12 +38,40 @@ class IdentityService:
         )
         return PlatformError("AUTH_ERROR", details)
 
-    async def register_agent(self, name: Optional[str] = None) -> Dict[str, Any]:
+    def _apply_register(self, name: Optional[str]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Aplica un registro localmente y devuelve resultado y transición."""
         agent_id = new_agent_id()
-        self.store.insert_agent(agent_id, name=name)
+        now = now_iso()
+        row = {
+            "agent_id": agent_id,
+            "name": name,
+            "status": STATUS_ACTIVE,
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.store.insert_row(row)
         token = issue_jwt(agent_id, self.secret, ttl_s=self.JWT_TTL_S)
         log_event("AGENT_REGISTERED", "identity", correlation_id=agent_id, agent_id=agent_id, name=name)
-        return {"agent_id": agent_id, "token": token, "expires_at": time.time() + self.JWT_TTL_S}
+        result = {"agent_id": agent_id, "token": token, "expires_at": time.time() + self.JWT_TTL_S}
+        return result, {"op": "insert_row", "row": row}
+
+    def _apply_deactivate(self, agent_id: str) -> Tuple[None, Dict[str, Any]]:
+        """Aplica una desactivación localmente y devuelve la transición."""
+        now = now_iso()
+        if not self.store.set_status_row(agent_id, STATUS_DEACTIVATED, now):
+            raise PlatformError("NOT_FOUND", f"Agente '{agent_id}' no encontrado")
+        log_event("AGENT_DEACTIVATED", "identity", correlation_id=agent_id, agent_id=agent_id)
+        transition = {
+            "op": "set_status",
+            "agent_id": agent_id,
+            "status": STATUS_DEACTIVATED,
+            "updated_at": now,
+        }
+        return None, transition
+
+    async def register_agent(self, name: Optional[str] = None) -> Dict[str, Any]:
+        result, _ = self._apply_register(name)
+        return result
 
     async def heartbeat(self, agent_id: str, token: str) -> Dict[str, Any]:
         """Renueva el JWT de un agente activo. Cualquier fallo de autenticación es AUTH_ERROR."""
@@ -76,9 +104,7 @@ class IdentityService:
         return claims
 
     async def deactivate_agent(self, agent_id: str) -> None:
-        if not self.store.set_status(agent_id, STATUS_ACTIVE.replace("active", "deactivated")):
-            raise PlatformError("NOT_FOUND", f"Agente '{agent_id}' no encontrado")
-        log_event("AGENT_DEACTIVATED", "identity", correlation_id=agent_id, agent_id=agent_id)
+        self._apply_deactivate(agent_id)
 
     async def get_agent(self, agent_id: str) -> Dict[str, Any]:
         agent = self.store.get_agent(agent_id)
@@ -96,6 +122,26 @@ class IdentityService:
             "agents_count": len(self.store.list_agents()),
             "db_path": self.store.db_path,
         }
+
+    def mutate(self, method: str, args: list) -> Tuple[Any, Dict[str, Any]]:
+        """Despacha una mutación local para el nodo replicado."""
+        if method == "register_agent":
+            name = args[0] if args else None
+            return self._apply_register(name)
+        if method == "deactivate_agent":
+            if not args:
+                raise PlatformError("INVALID_PAYLOAD", "Falta agent_id en deactivate_agent")
+            return self._apply_deactivate(args[0])
+        raise PlatformError("INVALID_PAYLOAD", f"Mutación desconocida: '{method}'")
+
+    def apply_transition(self, transition: Dict[str, Any]) -> None:
+        self.store.apply_transition(transition)
+
+    def snapshot(self) -> Dict[str, Any]:
+        return self.store.snapshot()
+
+    def restore_snapshot(self, snapshot: Dict[str, Any]) -> None:
+        self.store.restore_snapshot(snapshot)
 
 
 @ray.remote(namespace=RAY_NAMESPACE)

@@ -10,6 +10,27 @@ import random
 from typing import List
 
 from common.logging import log_event
+from common.transport import RpcClient
+
+
+class TcpPeerTalk:
+    """Transporte de gossip entre nodos sobre RPC TCP."""
+
+    def __init__(self, peer_addresses: list[tuple[str, int]]) -> None:
+        self._clients = {
+            address: RpcClient(address, timeout_s=3.0)
+            for address in peer_addresses
+        }
+
+    async def get_state(self, peer: tuple[str, int]) -> dict:
+        return await self._clients[peer].call("get_state")
+
+    async def merge(self, peer: tuple[str, int], state: dict) -> None:
+        await self._clients[peer].call("merge", state)
+
+    async def close(self) -> None:
+        for client in self._clients.values():
+            await client.close()
 
 
 async def gossip_once(service, peer: str, talk) -> None:

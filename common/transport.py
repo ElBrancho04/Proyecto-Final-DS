@@ -473,6 +473,53 @@ class RpcClient:
             pass
 
 
+class FailoverRpcClient:
+    """Cliente RPC con rotación y failover entre varias direcciones."""
+
+    def __init__(
+        self,
+        addresses: list[tuple[str, int]],
+        *,
+        timeout_s: float = 10.0,
+        connect_timeout_s: float = 3.0,
+    ) -> None:
+        self._clients = [
+            RpcClient(address, timeout_s=timeout_s, connect_timeout_s=connect_timeout_s)
+            for address in addresses
+        ]
+        self._index = 0
+
+    async def call(self, method: str, *args: Any) -> Any:
+        """Ejecuta la llamada con failover ante fallos de transporte o UNAVAILABLE."""
+        total = len(self._clients)
+        if total == 0:
+            raise PlatformError(
+                "REQUEST_FAILED", "Sin respuesta de ninguna réplica (sin direcciones)"
+            )
+
+        last_error: Exception | None = None
+        for _ in range(total):
+            client = self._clients[self._index % total]
+            self._index += 1
+            try:
+                return await client.call(method, *args)
+            except TransportError as exc:
+                last_error = exc
+            except PlatformError as exc:
+                if exc.code != "UNAVAILABLE":
+                    raise
+                last_error = exc
+        raise PlatformError(
+            "REQUEST_FAILED",
+            f"Sin respuesta de ninguna réplica ({last_error})",
+        ) from last_error
+
+    async def close(self) -> None:
+        """Cierra todos los clientes internos."""
+        for client in self._clients:
+            await client.close()
+
+
 class StreamClient:
     """Conexión TCP persistente sin protocolo request/response ni reconexión automática."""
 
