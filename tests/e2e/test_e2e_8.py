@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from common.errors import PlatformError
 from common.models import CapabilitySpec, DiscoverQuery
 from runtime import launch_agents
 from runtime.bootstrap import start_platform
@@ -49,6 +50,11 @@ async def test_registry_failure_failover_and_resync():
     deadline = loop.time() + 10.0
     key = f"{agent_id}:{CAPABILITY}"
     while loop.time() < deadline:
+        try:
+            await client.renew_lease(token, agent_id)
+        except PlatformError as exc:
+            if exc.code != "NOT_FOUND":
+                raise
         state = await client.get_registry_state("registry1")
         if key in state:
             break
@@ -56,5 +62,7 @@ async def test_registry_failure_failover_and_resync():
     else:
         raise AssertionError("registry1 no resincronizó el estado publicado durante la caída")
 
-    matches = await client.discover(DiscoverQuery(capability=CAPABILITY))
+    # El bump de la última renovación se propaga por gossip (~1-2 s): sondear
+    # discover en lugar de una llamada única absorbe ese retraso.
+    matches = await wait_match(client, agent_id, CAPABILITY, timeout_s=8.0)
     assert any(m.agent_id == agent_id for m in matches)
