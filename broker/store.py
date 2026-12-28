@@ -4,6 +4,7 @@ import os
 import time
 from contextlib import closing
 from typing import Optional, Dict, Any, List
+from common.errors import PlatformError
 from common.ids import new_id
 
 class BrokerStore:
@@ -62,9 +63,15 @@ class BrokerStore:
             conn.commit()
         return message_id
 
-    def consume(self, queue: str, visibility_timeout: int = 30) -> Optional[Dict[str, Any]]:
+    def consume(
+        self,
+        queue: str,
+        visibility_timeout: int = 30,
+        now: Optional[float] = None,
+    ) -> Optional[Dict[str, Any]]:
         """Consume un mensaje PENDING, cambiándolo a IN_FLIGHT y aplicando visibility timeout."""
-        now = time.time()
+        if now is None:
+            now = time.time()
         delivery_id = new_id()
         visible_at = now + visibility_timeout
 
@@ -148,9 +155,10 @@ class BrokerStore:
             conn.commit()
             return True
 
-    def reaper(self, max_attempts: int = 3) -> int:
+    def reaper(self, max_attempts: int = 3, now: Optional[float] = None) -> int:
         """Procesa mensajes IN_FLIGHT cuyo visibility_timeout ha expirado."""
-        now = time.time()
+        if now is None:
+            now = time.time()
         expired_count = 0
 
         with self._get_connection() as conn:
@@ -231,3 +239,158 @@ class BrokerStore:
                 d["payload"] = json.loads(d["payload"])
                 result.append(d)
             return result
+
+    def apply_transition(self, transition: Dict[str, Any]) -> None:
+        """Aplica de forma idempotente una transición precomputada del primario."""
+        op = transition.get("op")
+        if op == "noop":
+            return
+        if op not in ("publish", "consume", "ack", "nack"):
+            raise PlatformError(
+                "INVALID_PAYLOAD",
+                f"Operación de transición desconocida: {op!r}",
+            )
+
+        with self._get_connection() as conn:
+            if op == "publish":
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO broker_messages
+                    (message_id, queue, payload, status, attempts, delivery_id, visible_at, created_at)
+                    VALUES (?, ?, ?, 'PENDING', 0, NULL, NULL, ?)
+                    """,
+                    (
+                        transition["message_id"],
+                        transition["queue"],
+                        json.dumps(transition["payload"]),
+                        transition["created_at"],
+                    ),
+                )
+            elif op == "consume":
+                # Solo aplica si la fila sigue PENDING; tolera carreras con el reaper.
+                conn.execute(
+                    """
+                    UPDATE broker_messages
+                    SET status = 'IN_FLIGHT', delivery_id = ?, visible_at = ?
+                    WHERE message_id = ? AND status = 'PENDING'
+                    """,
+                    (
+                        transition["delivery_id"],
+                        transition["visible_at"],
+                        transition["message_id"],
+                    ),
+                )
+            elif op == "ack":
+                conn.execute(
+                    """
+                    UPDATE broker_messages
+                    SET status = 'ACKED', visible_at = NULL
+                    WHERE delivery_id = ? AND status = 'IN_FLIGHT'
+                    """,
+                    (transition["delivery_id"],),
+                )
+            else:  # nack
+                conn.execute(
+                    """
+                    UPDATE broker_messages
+                    SET queue = ?, status = ?, attempts = ?, delivery_id = NULL, visible_at = NULL
+                    WHERE message_id = ?
+                    """,
+                    (
+                        transition["queue"],
+                        transition["new_status"],
+                        transition["attempts"],
+                        transition["message_id"],
+                    ),
+                )
+            conn.commit()
+
+    def get_message(self, message_id: str) -> Optional[Dict[str, Any]]:
+        """Retorna la fila completa de un mensaje por su message_id."""
+        return self._get_row("message_id = ?", (message_id,))
+
+    def get_message_by_delivery(self, delivery_id: str) -> Optional[Dict[str, Any]]:
+        """Retorna la fila completa asociada a un delivery_id."""
+        return self._get_row("delivery_id = ?", (delivery_id,))
+
+    def _get_row(
+        self, condition: str, params: tuple[Any, ...]
+    ) -> Optional[Dict[str, Any]]:
+        """Busca una única fila y decodifica su payload."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                f"""
+                SELECT message_id, queue, payload, status, attempts, delivery_id, visible_at, created_at
+                FROM broker_messages
+                WHERE {condition}
+                LIMIT 1
+                """,
+                params,
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            item = dict(row)
+            item["payload"] = json.loads(item["payload"])
+            return item
+
+    def expired_in_flight_ids(self, now: float) -> List[str]:
+        """Lista los message_id IN_FLIGHT cuyo visibility_timeout ya venció."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT message_id FROM broker_messages
+                WHERE status = 'IN_FLIGHT'
+                  AND visible_at IS NOT NULL
+                  AND visible_at < ?
+                ORDER BY visible_at ASC, message_id ASC
+                """,
+                (now,),
+            )
+            return [row["message_id"] for row in cursor.fetchall()]
+
+    def snapshot(self) -> Dict[str, Any]:
+        """Retorna todas las filas con el payload decodificado."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT message_id, queue, payload, status, attempts, delivery_id, visible_at, created_at
+                FROM broker_messages
+                ORDER BY created_at ASC, message_id ASC
+                """
+            )
+            messages: List[Dict[str, Any]] = []
+            for row in cursor.fetchall():
+                item = dict(row)
+                item["payload"] = json.loads(item["payload"])
+                messages.append(item)
+            return {"messages": messages}
+
+    def restore_snapshot(self, snapshot: Dict[str, Any]) -> None:
+        """Reemplaza el contenido de la tabla por el snapshot recibido."""
+        messages = snapshot.get("messages", [])
+        with self._get_connection() as conn:
+            conn.execute("DELETE FROM broker_messages")
+            for row in messages:
+                payload = row["payload"]
+                conn.execute(
+                    """
+                    INSERT INTO broker_messages
+                    (message_id, queue, payload, status, attempts, delivery_id, visible_at, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["message_id"],
+                        row["queue"],
+                        json.dumps(payload),
+                        row["status"],
+                        row["attempts"],
+                        row.get("delivery_id"),
+                        row.get("visible_at"),
+                        row["created_at"],
+                    ),
+                )
+            conn.commit()

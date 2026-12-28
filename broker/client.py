@@ -3,6 +3,7 @@ import ray
 from common import ray_support
 from common.config import RAY_NAMESPACE
 from common.errors import PlatformError
+from common.transport import FailoverRpcClient
 
 
 class BrokerClient:
@@ -98,3 +99,59 @@ class BrokerClient:
 
     def nack_sync(self, queue: str, delivery_id: str) -> None:
         self._call_sync("nack", queue, delivery_id)
+
+
+class NativeBrokerClient:
+    """Cliente nativo del broker (Fase 2): FailoverRpcClient sobre la topología.
+
+    Misma interfaz async que BrokerClient (publish/consume/ack/nack/stats/
+    list_messages/health) para que MessageBus pueda usarlo indistintamente
+    cuando se complete el corte (Bloque 6).
+    """
+
+    def __init__(
+        self,
+        addresses: list[tuple[str, int]] | None = None,
+        *,
+        timeout_s: float = 10.0,
+    ) -> None:
+        if addresses is None:
+            # Importación perezosa: evita cargar topología si se pasan direcciones.
+            from common import topology
+
+            addresses = topology.addresses(topology.ROLE_BROKER)
+        self._client = FailoverRpcClient(addresses, timeout_s=timeout_s)
+
+    async def publish(self, queue: str, envelope: dict) -> str:
+        """Publica un envelope en la cola indicada y retorna el message_id."""
+        return await self._client.call("publish", queue, envelope)
+
+    async def consume(self, queue: str) -> dict | None:
+        """Consume un mensaje pendiente o retorna None si la cola está vacía."""
+        return await self._client.call("consume", queue)
+
+    async def ack(self, queue: str, delivery_id: str) -> None:
+        """Confirma el procesamiento exitoso de un mensaje."""
+        await self._client.call("ack", queue, delivery_id)
+
+    async def nack(self, queue: str, delivery_id: str) -> None:
+        """Rechaza un mensaje para reintento o envío a DLQ."""
+        await self._client.call("nack", queue, delivery_id)
+
+    async def stats(self) -> dict:
+        """Consulta las estadísticas de colas del broker."""
+        return await self._client.call("stats")
+
+    async def list_messages(
+        self, limit: int = 50, queue: str | None = None
+    ) -> list[dict]:
+        """Lista mensajes almacenados en el broker."""
+        return await self._client.call("list_messages", limit, queue)
+
+    async def health(self) -> dict:
+        """Verifica el estado de salud del broker."""
+        return await self._client.call("health")
+
+    async def close(self) -> None:
+        """Cierra las conexiones RPC del cliente."""
+        await self._client.close()
