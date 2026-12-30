@@ -442,3 +442,131 @@ class OrchestratorStore:
                 conn.close()
 
         return self.get_task(resolved_task_id)
+
+    # ------------------------------------------------------------------
+    # Replicación primario-standby (Fase 2)
+    #
+    # El primario ejecuta cada escritura y envía al standby las filas
+    # resultantes de la tarea afectada, ya calculadas (ids, timestamps).
+    # El standby no recalcula nada: solo copia filas, así ambas réplicas
+    # quedan idénticas aunque sus relojes difieran.
+    # ------------------------------------------------------------------
+
+    _TASK_COLUMNS = (
+        "task_id", "flow_id", "state", "input_json", "output_json",
+        "error_json", "created_at", "updated_at",
+    )
+    _STEP_COLUMNS = (
+        "step_id", "task_id", "step_index", "capability_id", "state", "attempt",
+        "idempotency_key", "input_json", "input_map_json", "output_json",
+        "error_json", "created_at", "updated_at",
+    )
+    _EVENT_COLUMNS = ("event_id", "task_id", "type", "payload_json", "created_at")
+
+    def export_task_rows(self, task_id: str) -> Dict[str, Any]:
+        """Filas crudas de una tarea (tarea, pasos y eventos) listas para JSON."""
+        conn = self._get_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,))
+            task_row = cur.fetchone()
+            if not task_row:
+                raise PlatformError("NOT_FOUND", f"Tarea '{task_id}' no encontrada")
+            cur.execute(
+                "SELECT * FROM task_steps WHERE task_id = ? ORDER BY step_index ASC",
+                (task_id,),
+            )
+            step_rows = cur.fetchall()
+            cur.execute(
+                "SELECT * FROM task_events WHERE task_id = ? ORDER BY rowid ASC",
+                (task_id,),
+            )
+            event_rows = cur.fetchall()
+        finally:
+            if self._persistent_conn is None:
+                conn.close()
+        return {
+            "task": {c: task_row[c] for c in self._TASK_COLUMNS},
+            "steps": [{c: r[c] for c in self._STEP_COLUMNS} for r in step_rows],
+            "events": [{c: r[c] for c in self._EVENT_COLUMNS} for r in event_rows],
+        }
+
+    @staticmethod
+    def _upsert_sql(table: str, columns: tuple, key: str) -> str:
+        cols = ", ".join(columns)
+        marks = ", ".join("?" for _ in columns)
+        updates = ", ".join(f"{c} = excluded.{c}" for c in columns if c != key)
+        return (
+            f"INSERT INTO {table} ({cols}) VALUES ({marks}) "
+            f"ON CONFLICT({key}) DO UPDATE SET {updates}"
+        )
+
+    def import_task_rows(self, rows: Dict[str, Any]) -> None:
+        """Aplica las filas de una tarea: upsert de tarea y pasos, alta de eventos nuevos.
+
+        Los eventos son append-only: solo se insertan los que faltan y en el orden
+        recibido, así el historial del standby queda en el mismo orden que el del
+        primario.
+        """
+        conn = self._get_connection()
+        try:
+            task = rows["task"]
+            conn.execute(
+                self._upsert_sql("tasks", self._TASK_COLUMNS, "task_id"),
+                tuple(task[c] for c in self._TASK_COLUMNS),
+            )
+            for step in rows.get("steps", []):
+                conn.execute(
+                    self._upsert_sql("task_steps", self._STEP_COLUMNS, "step_id"),
+                    tuple(step[c] for c in self._STEP_COLUMNS),
+                )
+            event_cols = ", ".join(self._EVENT_COLUMNS)
+            event_marks = ", ".join("?" for _ in self._EVENT_COLUMNS)
+            for event in rows.get("events", []):
+                conn.execute(
+                    f"INSERT OR IGNORE INTO task_events ({event_cols}) VALUES ({event_marks})",
+                    tuple(event[c] for c in self._EVENT_COLUMNS),
+                )
+            conn.commit()
+        finally:
+            if self._persistent_conn is None:
+                conn.close()
+
+    def snapshot(self) -> Dict[str, Any]:
+        """Estado completo del store, para reincorporar un standby desde cero."""
+        conn = self._get_connection()
+        try:
+            task_ids = [
+                r["task_id"]
+                for r in conn.execute(
+                    "SELECT task_id FROM tasks ORDER BY created_at ASC, rowid ASC"
+                ).fetchall()
+            ]
+        finally:
+            if self._persistent_conn is None:
+                conn.close()
+        return {"tasks": [self.export_task_rows(tid) for tid in task_ids]}
+
+    def restore_snapshot(self, snapshot: Dict[str, Any]) -> None:
+        """Reemplaza todo el contenido local por el snapshot del primario."""
+        conn = self._get_connection()
+        try:
+            conn.execute("DELETE FROM task_events")
+            conn.execute("DELETE FROM task_steps")
+            conn.execute("DELETE FROM tasks")
+            conn.commit()
+        finally:
+            if self._persistent_conn is None:
+                conn.close()
+        for rows in snapshot.get("tasks", []):
+            self.import_task_rows(rows)
+
+    def apply_transition(self, transition: Dict[str, Any]) -> None:
+        """Aplica en el standby una transición recibida del primario."""
+        op = transition.get("op")
+        if op == "put_task":
+            self.import_task_rows(transition["rows"])
+        elif op == "noop":
+            return
+        else:
+            raise PlatformError("INVALID_PAYLOAD", f"Transición desconocida: '{op}'")
