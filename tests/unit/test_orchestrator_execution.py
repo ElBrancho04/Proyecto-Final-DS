@@ -51,6 +51,9 @@ async def run_until_terminal(service, task_id, max_passes=60):
         if task["state"] in TERMINAL_TASK_STATES:
             return task
         await service.run_pending_tasks()
+        # Cede tiempo real entre pasadas: si no, las 60 pasadas pueden agotarse
+        # antes de que venza el backoff de un paso y el test termina en RUNNING.
+        await asyncio.sleep(0.005)
     return await service.get_task(task_id)
 
 
