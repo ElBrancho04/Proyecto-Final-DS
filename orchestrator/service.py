@@ -18,6 +18,7 @@ from orchestrator.state_machine import (
     transition_task,
 )
 from orchestrator.store import OrchestratorStore
+from orchestrator.task_store import LocalTaskStore, TaskStore
 from orchestrator.workflows import resolve_input_map, resolve_steps
 from sdk.messaging import MessageBus
 
@@ -41,8 +42,12 @@ class OrchestratorService:
         registry: Any = None,
         broker: Any = None,
         step_timeout_s: float = 10.0,
+        store: Optional[TaskStore] = None,
     ) -> None:
-        self.store = OrchestratorStore(db_path=db_path)
+        # Por defecto, SQLite local; en la Fase 2 se inyecta el store replicado.
+        self.store: TaskStore = store if store is not None else LocalTaskStore(
+            OrchestratorStore(db_path=db_path)
+        )
         self.registry = registry
         self.broker = broker
         self.default_executor: Optional[BusStepExecutor]
@@ -74,7 +79,7 @@ class OrchestratorService:
         task_id: Optional[str] = None,
     ) -> str:
         resolved_steps = resolve_steps(steps=steps, workflow=workflow, input_data=input_data)
-        task = self.store.create_task_with_steps(
+        task = await self.store.create_task_with_steps(
             steps_spec=resolved_steps,
             input_data=input_data,
             flow_id=flow_id,
@@ -106,11 +111,11 @@ class OrchestratorService:
 
         if current_state == TaskState.CREATED.value:
             transition_task(task, TaskState.RUNNING.value)
-            self.store.update_task_state(task_id, TaskState.RUNNING.value)
+            await self.store.update_task_state(task_id, TaskState.RUNNING.value)
             task = self.store.get_task(task_id)
 
         transition_task(task, TaskState.CANCELLED.value)
-        self.store.update_task_state(
+        await self.store.update_task_state(
             task_id,
             TaskState.CANCELLED.value,
             event_type="TASK_CANCELLED",
@@ -136,7 +141,7 @@ class OrchestratorService:
             for step in task["steps"]:
                 if step["state"] == StepState.RUNNING.value:
                     transition_step(step, StepState.PENDING.value)
-                    self.store.update_step(
+                    await self.store.update_step(
                         step["step_id"],
                         state=StepState.PENDING.value,
                         event_task_id=task["task_id"],
@@ -242,7 +247,7 @@ class OrchestratorService:
 
         if task["state"] in (TaskState.CREATED.value, TaskState.WAITING.value):
             transition_task(task, TaskState.RUNNING.value)
-            self.store.update_task_state(task_id, TaskState.RUNNING.value)
+            await self.store.update_task_state(task_id, TaskState.RUNNING.value)
             task = self.store.get_task(task_id)
 
         next_step = next(
@@ -254,7 +259,7 @@ class OrchestratorService:
             if all_done:
                 last_output = task["steps"][-1]["output"] if task["steps"] else task["output"]
                 transition_task(task, TaskState.COMPLETED.value, {"output": last_output})
-                return self.store.update_task_state(
+                return await self.store.update_task_state(
                     task_id,
                     TaskState.COMPLETED.value,
                     output=last_output,
@@ -269,7 +274,7 @@ class OrchestratorService:
 
         transition_step(next_step, StepState.RUNNING.value)
         event_type = "STEP_STARTED" if attempt == 1 else "STEP_REASSIGNED"
-        self.store.update_step(
+        await self.store.update_step(
             step_id,
             state=StepState.RUNNING.value,
             attempt=attempt,
@@ -293,7 +298,7 @@ class OrchestratorService:
                 step_input = dict(prev_steps[-1]["output"])
             else:
                 step_input = dict(task_now["input"])
-            self.store.update_step(step_id, input_data=step_input)
+            await self.store.update_step(step_id, input_data=step_input)
 
         try:
             if executor is None:
@@ -314,14 +319,14 @@ class OrchestratorService:
                     task_now["input"],
                     [s["output"] for s in task_now["steps"]],
                 )
-                self.store.update_step(step_id, input_data=step_input)
+                await self.store.update_step(step_id, input_data=step_input)
 
             # Nunca se marca un paso como DONE sin respuesta real de un agente
             raw_result = executor(capability_id, step_input, current_step)
             step_output = await raw_result if asyncio.iscoroutine(raw_result) else raw_result
 
             transition_step(current_step, StepState.DONE.value, {"output": step_output})
-            self.store.update_step(
+            await self.store.update_step(
                 step_id,
                 state=StepState.DONE.value,
                 output=step_output,
@@ -339,7 +344,7 @@ class OrchestratorService:
             updated_task = self.store.get_task(task_id)
             if all(s["state"] == StepState.DONE.value for s in updated_task["steps"]):
                 transition_task(updated_task, TaskState.COMPLETED.value, {"output": step_output})
-                updated_task = self.store.update_task_state(
+                updated_task = await self.store.update_task_state(
                     task_id,
                     TaskState.COMPLETED.value,
                     output=step_output,
@@ -349,7 +354,7 @@ class OrchestratorService:
             else:
                 if updated_task["state"] != TaskState.WAITING.value:
                     transition_task(updated_task, TaskState.WAITING.value)
-                    updated_task = self.store.update_task_state(
+                    updated_task = await self.store.update_task_state(
                         task_id,
                         TaskState.WAITING.value,
                     )
@@ -359,7 +364,7 @@ class OrchestratorService:
             err_info = {"error": str(exc), "attempt": attempt}
             if attempt < self.MAX_STEP_ATTEMPTS and self._is_retryable_error(exc):
                 transition_step(current_step, StepState.PENDING.value)
-                self.store.update_step(
+                await self.store.update_step(
                     step_id,
                     state=StepState.PENDING.value,
                     error=err_info,
@@ -376,14 +381,14 @@ class OrchestratorService:
                 return self.store.get_task(task_id)
 
             transition_step(current_step, StepState.FAILED.value, {"error": err_info})
-            self.store.update_step(
+            await self.store.update_step(
                 step_id,
                 state=StepState.FAILED.value,
                 error=err_info,
             )
             failed_task = self.store.get_task(task_id)
             transition_task(failed_task, TaskState.FAILED.value, {"error": err_info})
-            return self.store.update_task_state(
+            return await self.store.update_task_state(
                 task_id,
                 TaskState.FAILED.value,
                 error=err_info,
