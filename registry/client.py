@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from common import topology
 from common.errors import PlatformError
 from common.models import CapabilitySpec, DiscoverQuery, Match
-from common.transport import RpcClient, TransportError
+from common.transport import FailoverRpcClient, RpcClient, TransportError
 
 
 class RegistryClient:
@@ -81,3 +81,56 @@ class RegistryClient:
         """Cierra todas las conexiones RPC del cliente."""
         for client in self._clients:
             await client.close()
+
+
+class NativeRegistryClient:
+    """Cliente nativo del registro (Fase 2): FailoverRpcClient sobre la topología."""
+
+    def __init__(
+        self,
+        addresses: Optional[list[tuple[str, int]]] = None,
+        *,
+        timeout_s: float = 10.0,
+    ) -> None:
+        if addresses is None:
+            from common import topology
+
+            addresses = topology.addresses(topology.ROLE_REGISTRY)
+        self._timeout_s = timeout_s
+        self._client = FailoverRpcClient(addresses, timeout_s=timeout_s)
+
+    async def publish(
+        self,
+        token: str,
+        agent_id: str,
+        capability: CapabilitySpec,
+        instance_id: str,
+    ) -> None:
+        await self._client.call(
+            "publish", token, agent_id, capability.model_dump(), instance_id
+        )
+
+    async def renew(self, token: str, agent_id: str, load: float = 0.0) -> None:
+        await self._client.call("renew", token, agent_id, load)
+
+    async def withdraw(self, token: str, agent_id: str, capability_id: str) -> None:
+        await self._client.call("withdraw", token, agent_id, capability_id)
+
+    async def discover(self, query: DiscoverQuery) -> List[Match]:
+        matches = await self._client.call("discover", query.model_dump())
+        return [Match.model_validate(match) for match in matches]
+
+    async def get_state(self, address: tuple[str, int]) -> Dict[str, Any]:
+        """Estado interno de la dirección indicada (diagnóstico; sin failover)."""
+        client = RpcClient(address, timeout_s=self._timeout_s)
+        try:
+            return await client.call("get_state")
+        finally:
+            await client.close()
+
+    async def health(self) -> Dict[str, Any]:
+        return await self._client.call("health")
+
+    async def close(self) -> None:
+        """Cierra las conexiones RPC del cliente."""
+        await self._client.close()

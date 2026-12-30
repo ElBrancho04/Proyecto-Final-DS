@@ -4,7 +4,7 @@ import pytest
 from common.errors import PlatformError
 from common.models import CapabilitySpec, DiscoverQuery, Match
 from common.transport import TransportError
-from registry.client import RegistryClient
+from registry.client import NativeRegistryClient, RegistryClient
 from registry.node import RegistryNodeService
 from registry.server import RegistryServer
 from identity.jwt_utils import issue_jwt
@@ -219,6 +219,29 @@ async def test_get_state_targets_selected_node_without_rotation():
         with pytest.raises(PlatformError) as exc:
             await client.get_state("registry4")
         assert exc.value.code == "NOT_FOUND"
+    finally:
+        await client.close()
+        await stop_servers(servers)
+
+
+@pytest.mark.asyncio
+async def test_native_registry_client_round_trips_matches_and_state():
+    _, servers, addresses = await make_cluster(1)
+    client = NativeRegistryClient(addresses, timeout_s=1.0)
+    try:
+        await client.publish(
+            token_for("agent-1"), "agent-1", spec("math.add"), "inst-1"
+        )
+        matches = await client.discover(DiscoverQuery(capability="math.add"))
+
+        assert len(matches) == 1
+        assert isinstance(matches[0], Match)
+        assert matches[0].agent_id == "agent-1"
+        assert matches[0].instance_id == "inst-1"
+
+        state = await client.get_state(addresses[0])
+        assert len(state) == 1
+        assert next(iter(state)).startswith("agent-1")
     finally:
         await client.close()
         await stop_servers(servers)

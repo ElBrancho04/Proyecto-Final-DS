@@ -1,7 +1,7 @@
 import json
 import os
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from common.errors import PlatformError
 from common.ids import new_id, now_iso
@@ -560,6 +560,104 @@ class OrchestratorStore:
                 conn.close()
         for rows in snapshot.get("tasks", []):
             self.import_task_rows(rows)
+
+    _UPDATE_TASK_CHANGE_KEYS = frozenset(
+        {"output", "error", "event_type", "event_payload"}
+    )
+    _UPDATE_STEP_CHANGE_KEYS = frozenset(
+        {
+            "state",
+            "attempt",
+            "input_data",
+            "output",
+            "error",
+            "event_task_id",
+            "event_type",
+            "event_payload",
+        }
+    )
+
+    def mutate(
+        self, method: str, args: List[Any]
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Ejecuta una mutación local y retorna el resultado y su transición put_task."""
+        if not isinstance(args, list):
+            raise PlatformError("INVALID_PAYLOAD", "args debe ser una lista")
+
+        def invalid(message: str) -> PlatformError:
+            return PlatformError("INVALID_PAYLOAD", message)
+
+        def is_optional_str(value: Any) -> bool:
+            return value is None or isinstance(value, str)
+
+        def put_task(task_id: str) -> Dict[str, Any]:
+            return {"op": "put_task", "rows": self.export_task_rows(task_id)}
+
+        if method == "create_task":
+            if len(args) != 4:
+                raise invalid(
+                    "create_task requiere [steps_spec, input_data, flow_id, task_id]"
+                )
+            steps_spec, input_data, flow_id, task_id = args
+            if (
+                not isinstance(steps_spec, list)
+                or not all(isinstance(step, dict) for step in steps_spec)
+                or (input_data is not None and not isinstance(input_data, dict))
+                or not is_optional_str(flow_id)
+                or not is_optional_str(task_id)
+            ):
+                raise invalid("Argumentos inválidos para create_task")
+            task = self.create_task_with_steps(
+                steps_spec,
+                input_data=input_data,
+                flow_id=flow_id,
+                task_id=task_id,
+            )
+            return task, put_task(task["task_id"])
+
+        if method == "update_task_state":
+            if len(args) != 3:
+                raise invalid(
+                    "update_task_state requiere [task_id, new_state, changes]"
+                )
+            task_id, new_state, changes = args
+            if (
+                not isinstance(task_id, str)
+                or not isinstance(new_state, str)
+                or not isinstance(changes, dict)
+                or set(changes) - self._UPDATE_TASK_CHANGE_KEYS
+            ):
+                raise invalid("Argumentos inválidos para update_task_state")
+            task = self.update_task_state(task_id, new_state, **changes)
+            return task, put_task(task_id)
+
+        if method == "update_step":
+            if len(args) != 2:
+                raise invalid("update_step requiere [step_id, changes]")
+            step_id, changes = args
+            if (
+                not isinstance(step_id, str)
+                or not isinstance(changes, dict)
+                or set(changes) - self._UPDATE_STEP_CHANGE_KEYS
+            ):
+                raise invalid("Argumentos inválidos para update_step")
+            task = self.update_step(step_id, **changes)
+            return task, put_task(task["task_id"])
+
+        if method == "append_event":
+            if len(args) != 3:
+                raise invalid("append_event requiere [task_id, event_type, payload]")
+            task_id, event_type, payload = args
+            if (
+                not isinstance(task_id, str)
+                or not isinstance(event_type, str)
+                or (payload is not None and not isinstance(payload, dict))
+            ):
+                raise invalid("Argumentos inválidos para append_event")
+            event = self.append_event(task_id, event_type, payload)
+            return event, put_task(task_id)
+
+        raise invalid(f"Mutación desconocida: '{method}'")
 
     def apply_transition(self, transition: Dict[str, Any]) -> None:
         """Aplica en el standby una transición recibida del primario."""
