@@ -69,7 +69,7 @@ def test_recover_pending_tasks_resets_running_steps(tmp_path):
         svc = OrchestratorService(db_path=str(tmp_path / "o.db"))
         task_id = await svc.create_task(steps=["echo.text", "echo.text"], input_data={"text": "hola"})
         step = svc.store.get_task(task_id)["steps"][0]
-        svc.store.update_step(step["step_id"], state="RUNNING", attempt=1)
+        await svc.store.update_step(step["step_id"], state="RUNNING", attempt=1)
         resumable = await svc.recover_pending_tasks()
         task = svc.store.get_task(task_id)
         return task_id, resumable, task

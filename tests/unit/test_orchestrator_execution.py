@@ -51,6 +51,9 @@ async def run_until_terminal(service, task_id, max_passes=60):
         if task["state"] in TERMINAL_TASK_STATES:
             return task
         await service.run_pending_tasks()
+        # Cede tiempo real entre pasadas: si no, las 60 pasadas pueden agotarse
+        # antes de que venza el backoff de un paso y el test termina en RUNNING.
+        await asyncio.sleep(0.005)
     return await service.get_task(task_id)
 
 
@@ -236,7 +239,7 @@ async def test_recovery_resumes_task_after_restart(tmp_path):
         step_id = (await service.get_task(task_id))["steps"][0]["step_id"]
 
         # Simula una caída con el paso a mitad de ejecución
-        service.store.update_step(step_id, state="RUNNING", attempt=1)
+        await service.store.update_step(step_id, state="RUNNING", attempt=1)
 
         resumable = await service.recover_pending_tasks()
         recovered = await service.get_task(task_id)
