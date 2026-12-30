@@ -2,7 +2,7 @@
 
 El transporte (`talk`) es el único contacto con el exterior y debe exponer dos
 métodos async: get_state(peer) -> dict y merge(peer, state) -> None. Este módulo
-no conoce Ray: la implementación concreta del transporte vive en la capa del actor.
+no conoce el transporte concreto: en la Fase 2 se usa TcpPeerTalk sobre RPC TCP.
 """
 
 import asyncio
@@ -33,7 +33,7 @@ class TcpPeerTalk:
             await client.close()
 
 
-async def gossip_once(service, peer: str, talk) -> None:
+async def gossip_once(service, peer: tuple[str, int], talk) -> None:
     """Una ronda con un par: pull del estado remoto y push del propio.
 
     El pull va primero: al empujar después de fusionar, el par recibe también lo
@@ -45,10 +45,12 @@ async def gossip_once(service, peer: str, talk) -> None:
     await talk.merge(peer, await service.get_state())
 
 
-async def run_gossip_loop(service, peers: List[str], talk) -> None:
+async def run_gossip_loop(
+    service, peers: List[tuple[str, int]], talk
+) -> None:
     """Bucle anti-entropía: cada gossip_s segundos elige un par al azar e intercambia estado.
 
-    Los fallos de un par (proceso muerto, nombre aún inexistente) se registran y no
+    Los fallos de un par (proceso muerto o dirección no disponible) se registran y no
     detienen el bucle: un nodo vivo nunca debe caer por un vecino caído.
     """
     while True:

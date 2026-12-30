@@ -1,17 +1,12 @@
 import asyncio
-import os
 import time
 from typing import Any, Dict, List, Optional
 
-import ray
-
-from common import ray_support
-from common.config import GOSSIP_S, JWT_SECRET, LEASE_S, RAY_NAMESPACE
+from common.config import GOSSIP_S, JWT_SECRET, LEASE_S
 from common.errors import PlatformError
 from common.logging import log_event
 from common.models import CapabilitySpec, DiscoverQuery, Match
 from identity.jwt_utils import verify_jwt
-from registry.gossip import run_gossip_loop
 from registry.state import (
     apply_publish,
     apply_renew,
@@ -123,7 +118,7 @@ class RegistryNodeService:
         }
 
     async def run_purge_loop(self) -> None:
-        """Bucle de purga periódica; el actor lo lanza como tarea y lo cancela en stop()."""
+        """Bucle de purga periódica; el servidor lo lanza como tarea y lo cancela en stop()."""
         while True:
             await asyncio.sleep(self.purge_interval_s)
             try:
@@ -132,90 +127,3 @@ class RegistryNodeService:
                     log_event("ENTRIES_PURGED", self.node_id, correlation_id="N/A", purged=purged)
             except Exception as exc:
                 log_event("PURGE_ERROR", self.node_id, correlation_id="N/A", error=str(exc))
-
-
-class _RayPeerTalk:
-    """Transporte de gossip entre nodos: resuelve cada peer por nombre vía ray_support.
-
-    call_async re-resuelve el handle y reintenta ante RayActorError, así que un peer
-    relanzado vuelve a participar del gossip sin intervención; si sigue muerto, la
-    excepción la contiene el bucle.
-    """
-
-    async def get_state(self, peer: str) -> dict:
-        return await ray_support.call_async(peer, "get_state")
-
-    async def merge(self, peer: str, state: dict) -> None:
-        await ray_support.call_async(peer, "merge", state)
-
-
-@ray.remote(namespace=RAY_NAMESPACE)
-class RegistryNodeActor:
-    """Actor de Ray para un nodo de registro (registry1..3, simétricos)."""
-
-    def __init__(
-        self,
-        node_id: str,
-        lease_s: float = LEASE_S,
-        gossip_s: float = GOSSIP_S,
-        purge_interval_s: float = PURGE_INTERVAL_S,
-        secret: Optional[str] = None,
-    ) -> None:
-        self._service = RegistryNodeService(
-            node_id=node_id,
-            lease_s=lease_s,
-            gossip_s=gossip_s,
-            purge_interval_s=purge_interval_s,
-            secret=secret,
-        )
-        self._peers: List[str] = []
-        self._purge_task: Optional[asyncio.Task] = None
-        self._gossip_task: Optional[asyncio.Task] = None
-
-    async def start(self, peers: List[str]) -> None:
-        """Arranca los bucles de purga y gossip; peers son los nombres de los otros nodos."""
-        self._peers = list(peers)
-        if self._purge_task is None or self._purge_task.done():
-            self._purge_task = asyncio.create_task(self._service.run_purge_loop())
-        if self._gossip_task is None or self._gossip_task.done():
-            self._gossip_task = asyncio.create_task(
-                run_gossip_loop(self._service, self._peers, _RayPeerTalk())
-            )
-        log_event("REGISTRY_NODE_STARTED", self._service.node_id, correlation_id="N/A", peers=self._peers)
-
-    async def stop(self) -> None:
-        for task in (self._purge_task, self._gossip_task):
-            if task is not None:
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-        self._purge_task = None
-        self._gossip_task = None
-        log_event("REGISTRY_NODE_STOPPED", self._service.node_id, correlation_id="N/A")
-
-    async def publish(self, token: str, agent_id: str, capability: CapabilitySpec, instance_id: str) -> None:
-        await self._service.publish(token, agent_id, capability, instance_id)
-
-    async def renew(self, token: str, agent_id: str, load: float = 0.0) -> None:
-        await self._service.renew(token, agent_id, load)
-
-    async def withdraw(self, token: str, agent_id: str, capability_id: str) -> None:
-        await self._service.withdraw(token, agent_id, capability_id)
-
-    async def discover(self, query: DiscoverQuery) -> List[Match]:
-        return await self._service.discover(query)
-
-    async def merge(self, remote_state: dict) -> None:
-        await self._service.merge(remote_state)
-
-    async def get_state(self) -> dict:
-        return await self._service.get_state()
-
-    async def health(self) -> Dict[str, Any]:
-        return {
-            **await self._service.health(),
-            "pid": os.getpid(),
-            "node_id": ray.get_runtime_context().get_node_id(),
-        }

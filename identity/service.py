@@ -1,10 +1,7 @@
-import os
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-import ray
-
-from common.config import JWT_SECRET, RAY_NAMESPACE
+from common.config import JWT_SECRET
 from common.errors import PlatformError
 from common.ids import new_agent_id, now_iso
 from common.logging import log_event
@@ -142,36 +139,3 @@ class IdentityService:
 
     def restore_snapshot(self, snapshot: Dict[str, Any]) -> None:
         self.store.restore_snapshot(snapshot)
-
-
-@ray.remote(namespace=RAY_NAMESPACE)
-class IdentityActor:
-    """Actor de Ray para el servicio de identidad."""
-
-    def __init__(self, db_path: str = "data/identity.db", secret: Optional[str] = None) -> None:
-        self._service = IdentityService(db_path=db_path, secret=secret)
-
-    async def register_agent(self, name: Optional[str] = None) -> Dict[str, Any]:
-        return await self._service.register_agent(name)
-
-    async def heartbeat(self, agent_id: str, token: str) -> Dict[str, Any]:
-        return await self._service.heartbeat(agent_id, token)
-
-    async def verify_token(self, token: str) -> Claims:
-        return await self._service.verify_token(token)
-
-    async def deactivate_agent(self, agent_id: str) -> None:
-        return await self._service.deactivate_agent(agent_id)
-
-    async def get_agent(self, agent_id: str) -> Dict[str, Any]:
-        return await self._service.get_agent(agent_id)
-
-    async def list_agents(self) -> List[Dict[str, Any]]:
-        return await self._service.list_agents()
-
-    async def health(self) -> Dict[str, Any]:
-        return {
-            **await self._service.health(),
-            "pid": os.getpid(),
-            "node_id": ray.get_runtime_context().get_node_id(),
-        }

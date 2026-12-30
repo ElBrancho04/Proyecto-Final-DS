@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from broker.client import NativeBrokerClient
+from broker.client import BrokerClient
 from broker.server import BrokerServer
 from broker.store import BrokerStore
 from common.errors import PlatformError
@@ -56,7 +56,12 @@ def make_envelope(
     return envelope
 
 
-async def build_pair(tmp_path, reaper_primary: bool = True, reaper_interval_s: float = 0.05):
+async def build_pair(
+    tmp_path,
+    reaper_primary: bool = True,
+    reaper_interval_s: float = 0.05,
+    reaper_standby: bool = False,
+):
     store1 = BrokerStore(db_path=str(tmp_path / "data" / "broker-1.db"))
     store2 = BrokerStore(db_path=str(tmp_path / "data" / "broker-2.db"))
 
@@ -76,6 +81,8 @@ async def build_pair(tmp_path, reaper_primary: bool = True, reaper_interval_s: f
         host="127.0.0.1",
         port=0,
         clock=time.time,
+        start_reaper=reaper_standby,
+        reaper_interval_s=reaper_interval_s,
     )
 
     node1 = ReplicatedNode(
@@ -124,7 +131,7 @@ async def build_pair(tmp_path, reaper_primary: bool = True, reaper_interval_s: f
 
     address1 = ("127.0.0.1", server1.port)
     address2 = ("127.0.0.1", server2.port)
-    client = NativeBrokerClient([address1, address2], timeout_s=1.0)
+    client = BrokerClient([address1, address2], timeout_s=1.0)
     servers = (server1, server2)
     nodes = (node1, node2)
     stores = (store1, store2)
@@ -241,6 +248,37 @@ async def test_reaper_expires_in_flight_message(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_standby_reaper_does_not_expire_messages(tmp_path):
+    servers, nodes, stores, client = await build_pair(
+        tmp_path,
+        reaper_primary=False,
+        reaper_standby=True,
+        reaper_interval_s=0.02,
+    )
+    try:
+        base = time.time()
+        servers[0].clock = lambda: base
+        servers[1].clock = lambda: base
+
+        envelope = make_envelope(to_capability="cap.standby-reaper")
+        message_id = await client.publish("q.standby-reaper", envelope)
+        consumed = await client.consume("q.standby-reaper")
+        assert consumed is not None
+        assert stores[0].get_message(message_id)["status"] == "IN_FLIGHT"
+
+        # El reloj ya superó el visibility timeout, pero solo el standby corre
+        # una tarea de reaper y su guarda de rol debe impedir la mutación.
+        servers[0].clock = lambda: base + 60
+        servers[1].clock = lambda: base + 60
+        await asyncio.sleep(0.2)
+
+        assert stores[0].get_message(message_id)["status"] == "IN_FLIGHT"
+        assert stores[1].get_message(message_id)["status"] == "IN_FLIGHT"
+    finally:
+        await close_pair(servers, nodes, client)
+
+
+@pytest.mark.asyncio
 async def test_reaper_dlq_after_three_expirations(tmp_path):
     servers, nodes, stores, client = await build_pair(tmp_path)
     try:
@@ -297,7 +335,7 @@ async def test_standby_rejects_consume_with_unavailable(tmp_path):
             await standby_rpc.close()
 
         # Arranca en la dirección standby para forzar el failover al primario.
-        failover_client = NativeBrokerClient(
+        failover_client = BrokerClient(
             [address2, address1], timeout_s=1.0
         )
         consumed = await failover_client.consume("q.standby")
@@ -362,7 +400,7 @@ async def test_failover_after_primary_death_queues_intact(tmp_path):
             for row in replacement_store.list_messages()
         )
 
-        failover_client = NativeBrokerClient([address1, address2], timeout_s=1.0)
+        failover_client = BrokerClient([address1, address2], timeout_s=1.0)
         consumed = await failover_client.consume(queue)
         assert consumed is not None
         message_id = consumed["envelope"]["message_id"]

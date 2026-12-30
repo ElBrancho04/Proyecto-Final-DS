@@ -1,41 +1,49 @@
 """Cliente de acceso al conjunto de nodos de registro para el SDK y el orquestador."""
 
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
-from common import ray_support
+from common import topology
 from common.errors import PlatformError
 from common.models import CapabilitySpec, DiscoverQuery, Match
-
-DEFAULT_NODES = ["registry1", "registry2", "registry3"]
+from common.transport import RpcClient, TransportError
 
 
 class RegistryClient:
     """Acceso round-robin a los nodos de registro con failover de infraestructura.
 
     Una PlatformError (AUTH_ERROR, NOT_FOUND) es una respuesta de aplicación y viaja
-    sin failover. Cualquier otra falla pasa al siguiente nodo; agotados todos, 
-    REGISTRY_UNAVAILABLE con el último error.
+    sin failover. Cualquier fallo de transporte pasa al siguiente nodo; agotados
+    todos, REGISTRY_UNAVAILABLE con el último error.
     discover es de lectura eventualmente consistente.
     """
 
-    def __init__(self, node_names: Optional[List[str]] = None) -> None:
-        self.node_names = list(node_names) if node_names is not None else list(DEFAULT_NODES)
+    def __init__(
+        self,
+        addresses: Optional[list[tuple[str, int]]] = None,
+        *,
+        timeout_s: float = 10.0,
+    ) -> None:
+        if addresses is None:
+            addresses = topology.addresses(topology.ROLE_REGISTRY)
+        self._clients = [
+            RpcClient(address, timeout_s=timeout_s) for address in addresses
+        ]
         self._index = 0
 
-    def _next(self) -> str:
-        node = self.node_names[self._index % len(self.node_names)]
+    def _next(self) -> RpcClient:
+        client = self._clients[self._index % len(self._clients)]
         self._index += 1
-        return node
+        return client
 
-    async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+    async def _call(self, method: str, *args: Any) -> Any:
         last_error: Optional[Exception] = None
-        for _ in range(len(self.node_names)):
-            node = self._next()
+        for _ in range(len(self._clients)):
+            client = self._next()
             try:
-                return await ray_support.call_async(node, method, *args, **kwargs)
+                return await client.call(method, *args)
             except PlatformError:
                 raise
-            except Exception as exc:
+            except TransportError as exc:
                 last_error = exc
         raise PlatformError(
             "REGISTRY_UNAVAILABLE",
@@ -43,7 +51,7 @@ class RegistryClient:
         ) from last_error
 
     async def publish(self, token: str, agent_id: str, capability: CapabilitySpec, instance_id: str) -> None:
-        await self._call("publish", token, agent_id, capability, instance_id)
+        await self._call("publish", token, agent_id, capability.model_dump(), instance_id)
 
     async def renew(self, token: str, agent_id: str, load: float = 0.0) -> None:
         await self._call("renew", token, agent_id, load)
@@ -52,8 +60,24 @@ class RegistryClient:
         await self._call("withdraw", token, agent_id, capability_id)
 
     async def discover(self, query: DiscoverQuery) -> List[Match]:
-        return await self._call("discover", query)
+        matches = await self._call("discover", query.model_dump())
+        return [Match.model_validate(match) for match in matches]
 
-    async def get_state(self, node: str) -> dict:
-        """Estado interno de un nodo concreto (diagnóstico; no va por round-robin)."""
-        return await ray_support.call_async(node, "get_state")
+    async def get_state(self, node: str) -> Dict[str, Any]:
+        """Estado interno de un nodo concreto (diagnóstico; sin failover)."""
+        node_names = [f"registry{i}" for i in range(1, len(self._clients) + 1)]
+        try:
+            index = node_names.index(node)
+        except ValueError as exc:
+            raise PlatformError(
+                "NOT_FOUND", f"Nodo de registro desconocido: '{node}'"
+            ) from exc
+        return await self._clients[index].call("get_state")
+
+    async def health(self) -> Dict[str, Any]:
+        return await self._call("health")
+
+    async def close(self) -> None:
+        """Cierra todas las conexiones RPC del cliente."""
+        for client in self._clients:
+            await client.close()

@@ -1,140 +1,224 @@
+"""Tests del cliente nativo de registro sobre RPC TCP con failover."""
 import pytest
 
-from common import ray_support
 from common.errors import PlatformError
-from common.models import CapabilitySpec, DiscoverQuery
-from identity.jwt_utils import issue_jwt
+from common.models import CapabilitySpec, DiscoverQuery, Match
+from common.transport import TransportError
 from registry.client import RegistryClient
 from registry.node import RegistryNodeService
+from registry.server import RegistryServer
+from identity.jwt_utils import issue_jwt
 
 SECRET = "test-secret-32-bytes-for-hs256-rfc7518"
-LEASE = 15.0
-T0 = 1000.0
-
-
-class FakeClock:
-    def __init__(self, now: float = T0) -> None:
-        self.now = now
-
-    def __call__(self) -> float:
-        return self.now
-
-
-class FakeCluster:
-    """Sustituto de ray_support.call_async: enruta por nombre de nodo a services en memoria.
-
-    Un nodo muerto se simula con None y falla como fallaría Ray: una excepción de
-    infraestructura, nunca PlatformError. Registra el orden de las llamadas.
-    """
-
-    def __init__(self) -> None:
-        self.nodes = {}
-        self.calls = []
-
-    def add(self, service) -> None:
-        self.nodes[service.node_id] = service
-
-    def kill(self, name: str) -> None:
-        self.nodes[name] = None
-
-    async def call_async(self, node: str, method: str, *args, **kwargs):
-        self.calls.append((node, method))
-        target = self.nodes.get(node)
-        if target is None:
-            raise RuntimeError(f"actor '{node}' no disponible")
-        return await getattr(target, method)(*args, **kwargs)
-
-
-def make_service(node_id: str) -> RegistryNodeService:
-    service = RegistryNodeService(node_id=node_id, lease_s=LEASE, secret=SECRET)
-    service._now = FakeClock()
-    return service
-
-
-def token_for(agent_id: str) -> str:
-    return issue_jwt(agent_id, SECRET)
 
 
 def spec(capability_id="math.add"):
     return CapabilitySpec(capability_id=capability_id, name=capability_id)
 
 
-@pytest.fixture
-def cluster(monkeypatch):
-    fake = FakeCluster()
-    for node_id in ("registry1", "registry2", "registry3"):
-        fake.add(make_service(node_id))
-    monkeypatch.setattr(ray_support, "call_async", fake.call_async)
-    return fake
-
-
-@pytest.mark.asyncio
-async def test_round_robin_rotates_between_nodes(cluster):
-    client = RegistryClient()
-
-    await client.publish(token_for("agent-1"), "agent-1", spec(), "inst-1")
-    await client.discover(DiscoverQuery(capability="math.add"))
-
-    assert cluster.calls == [("registry1", "publish"), ("registry2", "discover")]
-
-
-@pytest.mark.asyncio
-async def test_failover_on_dead_nodes_and_continued_rotation(cluster):
-    # Con registry1 y registry3 caídos, publish y discover fallan over hasta registry2
-    # y el llamador recibe la respuesta sin enterarse de los intentos intermedios.
-    cluster.kill("registry1")
-    cluster.kill("registry3")
-    client = RegistryClient()
-
-    await client.publish(token_for("agent-1"), "agent-1", spec(), "inst-1")
-    matches = await client.discover(DiscoverQuery(capability="math.add"))
-
-    assert cluster.calls == [
-        ("registry1", "publish"),
-        ("registry2", "publish"),
-        ("registry3", "discover"),  # el índice siguió rotando tras el failover del publish
-        ("registry1", "discover"),
-        ("registry2", "discover"),
+async def make_servers(n: int = 3):
+    services = [
+        RegistryNodeService(
+            node_id=f"registry{index}",
+            lease_s=15,
+            gossip_s=3600,
+            purge_interval_s=3600,
+            secret=SECRET,
+        )
+        for index in range(1, n + 1)
     ]
-    assert [m.agent_id for m in matches] == ["agent-1"]
+    servers = [
+        RegistryServer(service, host="127.0.0.1", port=0, peer_addresses=[])
+        for service in services
+    ]
+    for server in servers:
+        await server.start()
+    return services, servers
+
+
+async def stop_servers(servers) -> None:
+    for server in reversed(servers):
+        await server.stop()
+
+
+async def make_cluster(n: int = 3):
+    services, servers = await make_servers(n)
+    addresses = [("127.0.0.1", server.port) for server in servers]
+    return services, servers, addresses
+
+
+class RecordingRpc:
+    """Envoltorio de RpcClient que registra el orden de llamadas por nodo."""
+
+    def __init__(self, inner, name: str, calls: list) -> None:
+        self._inner = inner
+        self._name = name
+        self._calls = calls
+
+    async def call(self, method: str, *args):
+        self._calls.append((self._name, method))
+        return await self._inner.call(method, *args)
+
+    async def close(self) -> None:
+        await self._inner.close()
+
+
+def instrument(client: RegistryClient):
+    calls = []
+    client._clients = [
+        RecordingRpc(inner, f"registry{index}", calls)
+        for index, inner in enumerate(client._clients, start=1)
+    ]
+    return calls
+
+
+def token_for(agent_id: str) -> str:
+    return issue_jwt(agent_id, SECRET)
 
 
 @pytest.mark.asyncio
-async def test_auth_error_propagates_without_failover(cluster):
-    client = RegistryClient()
+async def test_round_robin_rotates_between_nodes():
+    services, servers, addresses = await make_cluster(3)
+    client = RegistryClient(addresses, timeout_s=1.0)
+    calls = instrument(client)
+    try:
+        for index, agent_id in enumerate(("agent-1", "agent-2", "agent-3"), start=1):
+            await client.publish(
+                token_for(agent_id), agent_id, spec(), f"inst-{index}"
+            )
 
-    with pytest.raises(PlatformError) as exc:
-        await client.publish("token-invalido", "agent-1", spec(), "inst-1")
-
-    assert exc.value.code == "AUTH_ERROR"
-    # Respuesta de aplicación: un solo intento, ningún otro nodo consultado.
-    assert cluster.calls == [("registry1", "publish")]
-
-
-@pytest.mark.asyncio
-async def test_renew_not_found_propagates_without_failover(cluster):
-    # Sin failover ante NOT_FOUND: reintentar en otra réplica contradiría el protocolo
-    # de auto-reconstrucción (el agente debe re-publicar, no buscar quién lo conserve).
-    client = RegistryClient()
-    await client.publish(token_for("agent-1"), "agent-1", spec(), "inst-1")  # → registry1
-
-    with pytest.raises(PlatformError) as exc:
-        await client.renew(token_for("ghost"), "ghost")
-
-    assert exc.value.code == "NOT_FOUND"
-    assert cluster.calls == [("registry1", "publish"), ("registry2", "renew")]
+        assert calls == [
+            ("registry1", "publish"),
+            ("registry2", "publish"),
+            ("registry3", "publish"),
+        ]
+        for service, agent_id in zip(services, ("agent-1", "agent-2", "agent-3")):
+            assert len(service.state) == 1
+            assert next(iter(service.state)).startswith(agent_id)
+    finally:
+        await client.close()
+        await stop_servers(servers)
 
 
 @pytest.mark.asyncio
-async def test_all_nodes_down_raises_registry_unavailable(cluster):
-    for name in ("registry1", "registry2", "registry3"):
-        cluster.kill(name)
-    client = RegistryClient()
+async def test_discover_returns_match_models():
+    services, servers, addresses = await make_cluster(1)
+    client = RegistryClient(addresses, timeout_s=1.0)
+    try:
+        token = token_for("agent-1")
+        await client.publish(token, "agent-1", spec("math.add"), "inst-1")
+        matches = await client.discover(DiscoverQuery(capability="math.add"))
 
-    with pytest.raises(PlatformError) as exc:
-        await client.discover(DiscoverQuery(capability="math.add"))
+        assert len(matches) == 1
+        assert isinstance(matches[0], Match)
+        assert matches[0].agent_id == "agent-1"
+        assert matches[0].instance_id == "inst-1"
+        assert matches[0].capability_id == "math.add"
+    finally:
+        await client.close()
+        await stop_servers(servers)
 
-    assert exc.value.code == "REGISTRY_UNAVAILABLE"
-    assert [node for node, _ in cluster.calls] == ["registry1", "registry2", "registry3"]
-    assert "registry3" in exc.value.details  # el último error queda en el mensaje
-    assert isinstance(exc.value.__cause__, RuntimeError)
+
+@pytest.mark.asyncio
+async def test_failover_on_dead_nodes_and_continued_rotation():
+    services, servers, addresses = await make_cluster(3)
+    await servers[0].stop()
+    await servers[2].stop()
+    client = RegistryClient(addresses, timeout_s=1.0)
+    calls = instrument(client)
+    try:
+        await client.publish(token_for("agent-1"), "agent-1", spec(), "inst-1")
+        matches = await client.discover(DiscoverQuery(capability="math.add"))
+
+        assert calls == [
+            ("registry1", "publish"),
+            ("registry2", "publish"),
+            ("registry3", "discover"),
+            ("registry1", "discover"),
+            ("registry2", "discover"),
+        ]
+        assert [match.agent_id for match in matches] == ["agent-1"]
+    finally:
+        await client.close()
+        for server in (servers[0], servers[2]):
+            await server.stop()
+        await stop_servers(servers)
+
+
+@pytest.mark.asyncio
+async def test_auth_error_propagates_without_failover():
+    _, servers, addresses = await make_cluster(3)
+    client = RegistryClient(addresses, timeout_s=1.0)
+    calls = instrument(client)
+    try:
+        with pytest.raises(PlatformError) as exc:
+            await client.publish("token-invalido", "agent-1", spec(), "inst-1")
+
+        assert exc.value.code == "AUTH_ERROR"
+        assert calls == [("registry1", "publish")]
+    finally:
+        await client.close()
+        await stop_servers(servers)
+
+
+@pytest.mark.asyncio
+async def test_renew_not_found_propagates_without_failover():
+    _, servers, addresses = await make_cluster(3)
+    client = RegistryClient(addresses, timeout_s=1.0)
+    calls = instrument(client)
+    try:
+        await client.publish(token_for("agent-1"), "agent-1", spec(), "inst-1")
+        with pytest.raises(PlatformError) as exc:
+            await client.renew(token_for("ghost"), "ghost")
+
+        assert exc.value.code == "NOT_FOUND"
+        assert calls == [("registry1", "publish"), ("registry2", "renew")]
+    finally:
+        await client.close()
+        await stop_servers(servers)
+
+
+@pytest.mark.asyncio
+async def test_all_nodes_down_raises_registry_unavailable():
+    _, servers, addresses = await make_cluster(3)
+    for server in servers:
+        await server.stop()
+    client = RegistryClient(addresses, timeout_s=1.0)
+    calls = instrument(client)
+    try:
+        with pytest.raises(PlatformError) as exc:
+            await client.discover(DiscoverQuery(capability="math.add"))
+
+        assert exc.value.code == "REGISTRY_UNAVAILABLE"
+        assert [node for node, _ in calls] == [
+            "registry1",
+            "registry2",
+            "registry3",
+        ]
+        assert isinstance(exc.value.__cause__, TransportError)
+        assert "No se pudo conectar" in exc.value.details
+    finally:
+        await client.close()
+        await stop_servers(servers)
+
+
+@pytest.mark.asyncio
+async def test_get_state_targets_selected_node_without_rotation():
+    _, servers, addresses = await make_cluster(3)
+    client = RegistryClient(addresses, timeout_s=1.0)
+    try:
+        for index, agent_id in enumerate(("agent-1", "agent-2"), start=1):
+            await client.publish(
+                token_for(agent_id), agent_id, spec(), f"inst-{index}"
+            )
+
+        state2 = await client.get_state("registry2")
+        assert len(state2) == 1
+        assert next(iter(state2)).startswith("agent-2")
+
+        with pytest.raises(PlatformError) as exc:
+            await client.get_state("registry4")
+        assert exc.value.code == "NOT_FOUND"
+    finally:
+        await client.close()
+        await stop_servers(servers)

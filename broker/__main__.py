@@ -10,7 +10,7 @@ from common.replication import ReplicatedNode, mirror_port
 from common.topology import ROLE_BROKER
 
 
-async def _run_replica(replica: int, reaper: bool) -> None:
+async def _run_replica(replica: int) -> None:
     addrs = topology.addresses(ROLE_BROKER)
     host, main_port = addrs[replica - 1]
     peer_host, peer_port = addrs[1 - (replica - 1)]
@@ -22,7 +22,7 @@ async def _run_replica(replica: int, reaper: bool) -> None:
         store,
         host=host,
         port=main_port,
-        start_reaper=reaper,
+        start_reaper=True,
     )
     node = ReplicatedNode(
         "broker",
@@ -57,13 +57,8 @@ async def _run_replica(replica: int, reaper: bool) -> None:
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="broker")
     parser.add_argument("--replica", type=int, choices=(1, 2), required=True)
-    parser.add_argument(
-        "--reaper",
-        action="store_true",
-        help="activa el bucle del reaper en este proceso",
-    )
     args = parser.parse_args(argv)
-    asyncio.run(_run_replica(args.replica, args.reaper))
+    asyncio.run(_run_replica(args.replica))
 
 
 if __name__ == "__main__":

@@ -7,8 +7,10 @@ import uuid
 import pytest
 
 from common.errors import PlatformError
+from common.models import Claims
 from common.replication import ReplicatedNode
 from common.transport import FailoverRpcClient
+from identity.client import IdentityClient
 from identity.server import IdentityServer
 from identity.service import IdentityService
 from identity.store import STATUS_ACTIVE, STATUS_DEACTIVATED
@@ -193,16 +195,21 @@ async def test_failover_after_primary_death(tmp_path):
             and pair["node2"]._peer_link.peer_index == 1
         )
 
-        failover_client = FailoverRpcClient(
+        failover_client = IdentityClient(
             [pair["address1"], pair["address2"]],
             timeout_s=1.0,
-            connect_timeout_s=0.2,
         )
-        result = await failover_client.call("register_agent", "recovered")
+        result = await failover_client.register_agent("recovered")
         agent_id = result["agent_id"]
 
-        assert service_repl.store.get_agent(agent_id) is not None
-        assert pair["service2"].store.get_agent(agent_id) is not None
+        renewed = await failover_client.heartbeat(agent_id, result["token"])
+        assert renewed["token"] != result["token"]
+        await failover_client.deactivate_agent(agent_id)
+
+        for service in (service_repl, pair["service2"]):
+            agent = service.store.get_agent(agent_id)
+            assert agent is not None
+            assert agent["status"] == STATUS_DEACTIVATED
     finally:
         if failover_client is not None:
             await failover_client.close()
@@ -258,4 +265,39 @@ async def test_mutation_error_propagates_without_demote(tmp_path):
         assert pair["node1"].role == "primary"
         assert pair["node2"].role == "standby"
     finally:
+        await close_pair(pair)
+
+
+@pytest.mark.asyncio
+async def test_identity_client_methods_and_models(tmp_path):
+    pair = await build_pair(tmp_path)
+    # Arranca por el standby: register_agent debe conmutar al primario.
+    client = IdentityClient([pair["address2"], pair["address1"]], timeout_s=1.0)
+    try:
+        registered = await client.register_agent("echo")
+        agent_id = registered["agent_id"]
+
+        claims = await client.verify_token(registered["token"])
+        assert isinstance(claims, Claims)
+        assert claims.agent_id == agent_id
+
+        agent = await client.get_agent(agent_id)
+        assert agent["name"] == "echo"
+        assert agent["status"] == STATUS_ACTIVE
+        assert agent_id in [row["agent_id"] for row in await client.list_agents()]
+
+        renewed = await client.heartbeat(agent_id, registered["token"])
+        assert renewed["token"] != registered["token"]
+        health = await client.health()
+        assert health["service"] == "identity"
+        assert health["status"] == "healthy"
+        assert health["role"] in ("primary", "standby")
+
+        await client.deactivate_agent(agent_id)
+        assert pair["service2"].store.get_agent(agent_id)["status"] == STATUS_DEACTIVATED
+        with pytest.raises(PlatformError) as exc:
+            await client.heartbeat(agent_id, registered["token"])
+        assert exc.value.code == "AUTH_ERROR"
+    finally:
+        await client.close()
         await close_pair(pair)
