@@ -74,15 +74,32 @@ inmediatamente consistente, idempotencia que sobreviva al proceso, unicidad al c
 autenticación de productores en las colas, revocación inmediata de tokens y protección contra
 replay.
 
-La arquitectura nativa agrega un límite que asumimos a propósito: no tratamos las particiones
-de red. La replicación primario-backup no usa quórum, así que, si la red se partiera, dos
-réplicas podrían creerse primarias durante unos segundos. Lo acotamos con un número de
-término: cuando un standby se promueve, el término sube, y un primario con término viejo deja
-de aceptar escrituras en cuanto una réplica lo rechaza (fencing). Un protocolo de consenso
-como Raft evitaría ese intervalo, pero necesita mayoría: con tres réplicas solo tolera un
-fallo por servicio y para tolerar dos necesitaría cinco. Como todos los nodos corren en la
-misma red de Docker en un solo host, en las pruebas las particiones se simulan matando
-procesos o contenedores.
+La arquitectura nativa agrega un límite que asumimos a propósito, y que afecta a las
+particiones de red. Cuando una réplica deja de ver a las demás no puede saber si murieron o si
+la red se cortó. Como la garantía 9 exige seguir funcionando con una sola réplica viva,
+elegimos disponibilidad: ambos lados de una partición pueden seguir aceptando escrituras.
+
+Un ejemplo con el broker. La red aísla `node1`, donde está el primario. Los standbys de
+`node2` y `node3` dejan de recibir su heartbeat y uno de ellos se promueve con término 2. El
+primario de `node1` pierde a sus dos standbys, pasa a `REPLICATION_SOLO` y sigue atendiendo a
+los clientes que todavía lo alcanzan. Durante todo el corte hay dos primarios, cada uno con su
+propia historia. Cuando la red vuelve, el primario antiguo se conecta, ve el término 2, se
+degrada y reemplaza su estado por el snapshot del primario nuevo. **Las escrituras que el lado
+aislado confirmó durante el corte se descartan**: un mensaje publicado allí se pierde y una
+tarea creada allí desaparece. No es silencioso: antes de reemplazar su estado, la réplica
+registra el evento `REPLICATION_DIVERGED` con cuántas escrituras descarta, y el modo
+`REPLICATION_SOLO` ya estaba visible en su health durante el corte. Qué lado gana no depende
+del tamaño de cada lado, sino del término: gana el que promovió, es decir, el que tiene el
+término mayor.
+
+El número de término es lo que impide que esto se extienda: cualquier réplica que vea un
+término mayor deja de actuar como primaria en cuanto recibe un mensaje con él (fencing).
+Evitar del todo los dos primarios exige mayoría: un protocolo de consenso como Raft solo deja
+escribir al lado que tiene más de la mitad de las réplicas. Con tres réplicas eso tolera un
+solo fallo por servicio, y para tolerar dos harían falta cinco. Preferimos tres réplicas y
+declarar esta pérdida. Aunque todo corre en un solo host, Docker permite cortar la red de un
+contenedor (`docker network disconnect`), así que este escenario se puede provocar y
+medir en la campaña de la Fase 3.
 
 ## 2. Arquitectura sin Ray
 
@@ -262,7 +279,8 @@ suelen tener el mismo `seq`, y entonces decide el índice.
 Reincorporación. Una réplica que arranca (o vuelve) se conecta al mirror de las otras y envía
 `JOIN` con su término. Quien es primario le responde `WELCOME` con un snapshot completo del
 estado y su término; la réplica reemplaza su base por el snapshot y queda como standby. Si
-la que vuelve es un primario antiguo, ve un término mayor y se degrada. Elegimos snapshot
+la que vuelve es un primario antiguo, ve un término mayor y se degrada; si aceptó escrituras
+mientras estaba aislado, registra `REPLICATION_DIVERGED` con cuántas descarta (sección 1). Elegimos snapshot
 completo y no replay desde un offset porque el estado de cada servicio es pequeño (filas de
 agentes, mensajes y tareas de prueba) y así no hace falta guardar un log de mutaciones.
 
@@ -688,8 +706,8 @@ Al 1 de enero de 2027 el repositorio tiene:
 
 Falta, y es el trabajo hasta la defensa:
 
-- Pasar de uno a dos standbys, con la regla de elección de la sección 3.3 y el modo
-  `REPLICATION_SOLO`.
+- Pasar de uno a dos standbys, con la regla de elección de la sección 3.3, el modo
+  `REPLICATION_SOLO` y el evento `REPLICATION_DIVERGED`.
 - Ajustar `FailoverRpcClient` para que un timeout no se reintente en otra réplica (hoy sí lo
   hace) y añadir la ventana de failover de 8 s descrita en 3.1.
 - Supervisor por nodo, `agents/runner.py` y despliegue en tres contenedores.
