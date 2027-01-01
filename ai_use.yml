@@ -6,6 +6,7 @@ ai_use:
   tools:
     - z-ai/glm-5.3-flash
     - anthropic/claude-sonnet-5.5
+    - anthropic/claude-opus-5.5
     - deepseek/deepseek-v4
   activities:
     - architecture discussion
@@ -14,6 +15,7 @@ ai_use:
     - test generation
     - documentation drafting
   verification:
-    - public tests (pytest with 155 unit tests + 17 E2E)
+    - public tests (pytest with 229 unit tests + 17 E2E)
     - fault/workload experiments (EXP-1..4, pre-registered prediction)
     - manual review
+    - architecture report checked against the methodology template and the code
