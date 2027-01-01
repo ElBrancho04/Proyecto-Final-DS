@@ -193,6 +193,10 @@ Por qué: NDJSON es fácil de depurar con `nc` y no necesita librerías; elegimo
 vez de HTTP o gRPC para que el failover, los timeouts y la reconexión sean visibles en nuestro
 código y no queden dentro de un framework.
 
+Fallos: el transporte no tiene estado que perder. Si se cae el otro extremo, las llamadas en
+vuelo de esa conexión terminan con error y la siguiente llamada abre una conexión nueva; si
+la dirección sigue sin responder, el `FailoverRpcClient` prueba la siguiente réplica.
+
 ### 3.2 Topología (`common/topology.py`, `config/topology.json`)
 
 - **Responsabilidad:** decirle a cada proceso dónde están los demás.
@@ -200,11 +204,20 @@ código y no queden dentro de un framework.
 - **Entradas y salidas:** rol → lista ordenada de `(host, puerto)`, una entrada por réplica.
 - **Estado:** ninguno en ejecución; se lee al arrancar (se puede cambiar con `TOPOLOGY_FILE`).
 - **Dependencias:** ninguna.
+- **Protocolo:** ninguno en ejecución: es un archivo JSON que cada proceso lee al arrancar.
 
 Por qué es estática: el conjunto de servicios internos es fijo (cuatro servicios, tres
 réplicas cada uno), así que no hay nada que descubrir. Un registro de servicios internos
 habría necesitado, a su vez, saber dónde está ese registro. Lo que sí es dinámico, los agentes,
 se descubre con el registro de capacidades, que es parte del dominio.
+
+Cómo decide: no decide nada en ejecución. El orden de las direcciones de cada rol solo fija
+en qué orden las prueba el cliente; quién es primario lo decide el nodo replicado (3.3), no
+la topología.
+
+Fallos: la topología no puede caerse porque no es un proceso. Si una dirección de la lista
+no responde, la decisión de saltarla la toma el cliente (3.1). Un error en el archivo hace
+que el proceso no arranque, con un mensaje explícito (`common/topology.py` valida el formato).
 
 ### 3.3 Nodo replicado (`common/replication.py`)
 
@@ -280,6 +293,10 @@ registro no llama a identity para verificar tokens: lo hace localmente (ver 3.5)
 Fallos: si cae el primario, durante la promoción (unos 3-4 s) los registros y
 desactivaciones reciben `UNAVAILABLE` y el SDK reintenta. Los agentes ya registrados no lo notan:
 su token dura 1 h y el heartbeat se repite cada 5 s.
+
+Por qué replicarlo con un primario: si cada réplica creara identidades por su cuenta, un
+`deactivate_agent` en una réplica no se vería en las otras y un agente desactivado podría
+seguir renovando su token. Con un primario hay un solo orden de altas y bajas.
 
 ### 3.5 Registro de capacidades (`registry/`)
 
@@ -363,6 +380,11 @@ la misma `idempotency_key` (evento `STEP_REASSIGNED`) y las tareas no terminales
 Lo hace una vez por término. Si el broker o el registro no responden, el intento cuenta como
 fallido y se reintenta según la política de pasos.
 
+Por qué solo el primario ejecuta el bucle: si dos réplicas ejecutaran tareas a la vez,
+publicarían dos veces cada paso y escribirían historiales distintos. Con un solo ejecutor y
+su estado replicado, la réplica que lo sustituye sabe exactamente en qué paso iba. Repetir un
+paso tras la promoción es seguro porque va con la misma `idempotency_key`.
+
 ### 3.8 Supervisor del nodo (`runtime/supervisor.py`)
 
 - **Responsabilidad:** arrancar los procesos de su nodo, relanzarlos si mueren y ofrecer la
@@ -417,6 +439,11 @@ Fallos: si un agente muere, su supervisor lo relanza y conserva el mismo `agent_
 disco). Mientras tanto, las instancias de los otros nodos siguen consumiendo de la misma
 cola, y el mensaje que quedó en vuelo reaparece a los 30 s.
 
+Por qué un proceso por agente y una instancia por nodo: un proceso propio aísla los fallos (un
+agente que se cuelga no arrastra a otros) y permite matarlo en las pruebas de fallo. Tener una
+instancia de cada agente base en cada nodo hace que ninguna capacidad desaparezca al perder
+uno o dos nodos.
+
 ### 3.10 SDK de cliente (`sdk/platform_client.py`, `sdk/messaging.py` y clientes de servicio)
 
 - **Responsabilidad:** ofrecer las operaciones del contrato sin exponer la topología.
@@ -437,6 +464,11 @@ Fallos: ante la caída de una réplica, el `FailoverRpcClient` pasa a la siguien
 código del cliente lo note. Los errores de aplicación de los servicios llegan al cliente sin
 transformar.
 
+Por qué el failover vive en el cliente: la alternativa era un proxy o balanceador delante de
+cada servicio, que sería un proceso más que puede caerse y que, si fuera una herramienta
+externa, estaría haciendo el failover por nosotros (prohibido por la metodología). Con el
+failover en el SDK no hay intermediarios y la decisión está en nuestro código.
+
 ## 4. Operación de punta a punta
 
 *Pendiente (parte B del bloque 10): recorrido de `workflow.echo_math` desde el cliente hasta
@@ -449,18 +481,27 @@ representativo.*
 
 ## Estado de implementación
 
-Al 30 de diciembre de 2026 el repositorio tiene:
+Al 1 de enero de 2027 el repositorio tiene:
 
 - Transporte TCP/NDJSON con failover entre réplicas y topología estática
   (`common/transport.py`, `common/topology.py`).
 - Replicación primario-backup con promoción, fencing por término, `JOIN` y snapshot
   (`common/replication.py`), por ahora con **un** standby por servicio.
-- Servidores nativos de identity, registro (gossip sobre TCP) y broker, con sus pruebas
+- Servidores nativos de identity, registro (gossip sobre TCP), broker y orquestador (con su
+  almacén de tareas replicado y la recuperación de pasos al promover), con sus pruebas
   unitarias.
-- Primitivas de replicación del almacén del orquestador (`orchestrator/task_store.py`,
-  exportación e importación de filas y snapshot).
+- Clientes TCP nativos de los cuatro servicios, conviviendo todavía con la ruta antigua
+  sobre Ray.
 
+Falta, y es el trabajo hasta la defensa:
 
+- Pasar de uno a dos standbys, con la regla de elección de la sección 3.3 y el modo
+  `REPLICATION_SOLO`.
+- Ajustar `FailoverRpcClient` para que un timeout no se reintente en otra réplica (hoy sí lo
+  hace) y añadir la ventana de failover de 8 s descrita en 3.1.
+- Supervisor por nodo, `agents/runner.py` y despliegue en tres contenedores.
+- Eliminar Ray (`common/ray_support.py`, `runtime/bootstrap.py`, `sdk/agent.py` y la ruta
+  antigua de los clientes) y migrar las pruebas E2E, incluidas las de la sección 5.3.
 
 ## Referencias de terceros
 
