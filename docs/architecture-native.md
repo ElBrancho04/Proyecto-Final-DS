@@ -323,7 +323,7 @@ ni disco.
 
 Fallos: si cae un nodo, el cliente pasa al siguiente. Si caen dos, el tercero atiende todo.
 Al volver, un nodo empieza vacío y se llena con la primera ronda de gossip (en la Fase 1 lo
-medimos: 8 entradas resincronizadas en menos de 1 s, EXP-2).
+medimos: 8 entradas resincronizadas en menos de 1 s, [EXP-2](experiments/EXP-2.md)).
 
 ### 3.6 Broker de mensajería (`broker/`)
 
@@ -695,6 +695,26 @@ Falta, y es el trabajo hasta la defensa:
 - Supervisor por nodo, `agents/runner.py` y despliegue en tres contenedores.
 - Eliminar Ray (`common/ray_support.py`, `runtime/bootstrap.py`, `sdk/agent.py` y la ruta
   antigua de los clientes) y migrar las pruebas E2E, incluidas las de la sección 5.3.
+
+### Evidencia en el repositorio
+
+Lo implementado hasta ahora está cubierto por pruebas unitarias deterministas que se pueden
+ejecutar con `python -m pytest tests/unit`:
+
+| Mecanismo del informe | Sección | Pruebas |
+|---|---|---|
+| Transporte RPC, timeouts, failover entre réplicas | 3.1 | `tests/unit/test_transport.py` (16) |
+| Replicación sincrónica, promoción, fencing por término, `JOIN` y snapshot | 3.3 | `tests/unit/test_replication.py` (23) |
+| Identidad replicada | 3.4 | `tests/unit/test_identity_native.py` (7) |
+| Registro sobre TCP y gossip LWW | 3.5 | `tests/unit/test_registry_native.py` (5), `tests/unit/test_registry_gossip.py` (9) |
+| Colas replicadas del broker (consume, ack, reentrega, DLQ) | 3.6 | `tests/unit/test_broker_native.py` (10) |
+| Almacén de tareas replicado y reasignación al promover | 3.7 | `tests/unit/test_orchestrator_store_replication.py` (4), `tests/unit/test_orchestrator_native.py` (14) |
+
+El comportamiento de dominio que se conserva de la Fase 1 tiene además sus experimentos con
+evidencia en `docs/evidence/`: la resincronización del registro tras caer un nodo
+([EXP-2](experiments/EXP-2.md)), la reentrega de un mensaje cuando muere el agente que lo
+procesaba ([EXP-3](experiments/EXP-3.md), garantías 3 y 4) y el rechazo por sobrecarga con
+reintentos acotados ([EXP-4](experiments/EXP-4.md), garantía 6).
 
 ## Referencias de terceros
 
