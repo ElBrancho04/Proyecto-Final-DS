@@ -471,13 +471,206 @@ failover en el SDK no hay intermediarios y la decisión está en nuestro código
 
 ## 4. Operación de punta a punta
 
-*Pendiente (parte B del bloque 10): recorrido de `workflow.echo_math` desde el cliente hasta
-el resultado.*
+Seguimos una petición a `workflow.echo_math`, la capacidad compuesta del proyecto: un cliente
+externo pide procesar `{"text": "hola", "a": 2, "b": 3, "k": 4}` y espera `{"result": 20}`.
+La tarea tiene tres pasos: `echo.text` con el texto, `math.add` con `a` y `b`, y `math.mul`
+con el resultado de la suma y `k` (`orchestrator/workflows.py`). Partimos del estado de
+arranque: los tres primarios están en `node1` y los standbys en `node2` y `node3`.
+
+En cada paso indicamos el mensaje, la decisión que se toma y el estado que cambia. Cada vez
+que escribimos "se replica" queremos decir que el primario aplica el cambio, lo envía a los
+dos standbys por el mirror y espera sus dos `ACK` antes de responder (sección 3.3).
+
+**1. El cliente publica la petición.** `PlatformClient.request` construye el sobre con
+`message_id`, `correlation_id`, `idempotency_key` (K1) y `reply_to = reply.<client_id>`, y
+llama `publish` por RPC. El `FailoverRpcClient` prueba primero `broker-1`, que es el primario
+y acepta.
+*Estado:* fila nueva PENDING en la cola `cap.workflow.echo_math`; se replica. Solo entonces el
+cliente recibe el `message_id`: a partir de aquí la petición existe en las tres réplicas.
+
+**2. Un agente workflow la consume.** Las tres instancias de workflow (una por nodo) llaman
+`consume` cada 0.4 s. Supongamos que la obtiene la de `node3`. `broker-1` decide darle el
+mensaje PENDING más antiguo de la cola.
+*Estado:* el mensaje pasa a IN_FLIGHT con un `delivery_id` y `visible_at = ahora + 30 s`; se
+replica. Si este agente muere sin hacer ack, el mensaje vuelve a estar disponible a los 30 s
+en cualquier réplica que sea primaria entonces.
+
+**3. El agente crea la tarea.** Su caché de idempotencia no tiene K1, así que ejecuta el
+handler: llama `create_task(workflow="workflow.echo_math", input)` al orquestador. Atiende
+`orchestrator-1`, que resuelve la plantilla en tres pasos.
+*Estado:* tarea PENDING, tres pasos PENDING y evento `TASK_CREATED`; se replica como
+`put_task` con las filas completas. El agente recibe el `task_id` y empieza a consultar
+`get_task` cada 0.5 s.
+
+**4. El orquestador ejecuta el primer paso.** En su siguiente vuelta (como mucho 1 s) el bucle
+de `orchestrator-1` encuentra el paso `echo_step` PENDING. Primero llama `discover("echo.text")`
+a un nodo de registro: hay instancias vivas, así que sigue (si no hubiera, registraría
+`UNAVAILABLE` sin publicar nada). Marca el paso RUNNING, intento 1, y publica la petición en
+`cap.echo.text` con `idempotency_key = <task_id>:<step_id>` y respuesta a `reply.orchestrator`.
+*Estado:* tarea RUNNING, paso RUNNING y evento `STEP_STARTED` en el orquestador (se replica);
+mensaje PENDING en `cap.echo.text` en el broker (se replica).
+
+**5. Un agente echo lo atiende.** Cualquier instancia de echo lo consume (IN_FLIGHT, se
+replica), ejecuta, publica `{"text": "hola"}` en `reply.orchestrator` (se replica) y hace
+`ack` del mensaje original (ACKED, se replica).
+
+**6. El orquestador recibe la respuesta.** Consume de `reply.orchestrator`, comprueba que el
+`correlation_id` corresponde a la petición que espera (una respuesta que no espera se
+descarta con el evento `STALE_REPLY`) y hace ack.
+*Estado:* paso DONE con su salida y evento `STEP_DONE`; se replica.
+
+**7. Pasos dos y tres.** Se repiten los puntos 4 a 6. `add_step` recibe `a=2, b=3` y devuelve
+`{"result": 5}`. `mul_step` resuelve `$steps.1.result = 5` y `$input.k = 4` y devuelve
+`{"result": 20}`.
+*Estado:* tras el último paso, tarea COMPLETED con `output = {"result": 20}` y evento
+`TASK_COMPLETED`; se replica.
+
+**8. El agente workflow responde.** Su siguiente `get_task` ve la tarea COMPLETED. El
+`MessageBus` publica la respuesta en `reply.<client_id>` (se replica), guarda el resultado en
+la caché de idempotencia bajo K1 y hace `ack` de la petición original (ACKED, se replica).
+
+**9. El cliente recibe el resultado.** El cliente consulta `reply.<client_id>` cada 0.4 s;
+consume la respuesta, comprueba que su `correlation_id` es el de su petición, hace `ack` y
+`request` devuelve `{"result": 20}`.
+
+En total, la operación produce unas 30 escrituras replicadas repartidas entre el broker y el
+orquestador, y tarda alrededor de 3-4 s, casi todo en las esperas del bucle del orquestador
+(1 s por vuelta) y de los sondeos. Identity no interviene en la ruta de la petición: solo
+cuando un agente arranca o renueva su token. El registro interviene una vez por paso
+(`discover`).
 
 ## 5. Dos fallos y recuperación
 
-*Pendiente (parte B del bloque 10): cobertura de todos los pares de fallos y trazado de un par
-representativo.*
+### 5.1 Por qué cualquier par de fallos está cubierto
+
+Los componentes que pueden fallar son los procesos de cada nodo (réplica de identity, nodo
+de registro, réplica del broker, réplica del orquestador, supervisor y agentes) y los nodos
+enteros. Un fallo de nodo equivale a que fallen a la vez todos sus procesos.
+
+El argumento de partida es de conteo. Cada nodo aloja exactamente una réplica de cada
+servicio y una instancia de cada agente base, y cada proceso es una sola réplica o instancia.
+Por tanto, un fallo (de proceso o de nodo) quita como mucho una réplica de cada servicio, y
+dos fallos quitan como mucho dos. Como cada servicio tiene tres, **siempre queda al menos una
+réplica de cada servicio y una instancia de cada agente base**. Lo que hay que justificar
+entonces es que un servicio sigue funcionando con una sola réplica viva y que recupera sus
+réplicas cuando vuelven. Agrupamos los pares según cómo reacciona el sistema:
+
+**Grupo A. Dos réplicas del mismo servicio replicado (identity, broker u orquestador).**
+Incluye dos procesos, un proceso y un nodo, o dos nodos, vistos desde ese servicio.
+- *Caen los dos standbys:* el primario no recibe sus `ACK`, los desconecta y sigue solo en
+  `REPLICATION_SOLO`. El cliente no nota nada; la durabilidad queda en el disco del primario
+  hasta que vuelva un standby (garantía 8).
+- *Cae el primario y un standby:* el standby que queda deja de recibir heartbeats, a los 3 s
+  consulta al otro standby, no obtiene respuesta y se promueve solo (término + 1), en modo
+  `REPLICATION_SOLO`. Durante esos 3-4 s las escrituras de ese servicio reciben `UNAVAILABLE`
+  y el SDK las reintenta (ventana de 8 s); las lecturas de identity siguen.
+
+**Grupo B. Réplicas de dos servicios distintos.** Cada servicio pierde una réplica y reacciona
+por su cuenta como en el grupo A, pero con un standby todavía vivo. El peor caso es que caigan
+los dos primarios: las dos promociones ocurren en paralelo porque no dependen una de otra. Si
+uno de los servicios es el orquestador, el nuevo primario ejecuta `recover_pending_tasks` y
+reasigna los pasos que estaban RUNNING con la misma `idempotency_key` (`STEP_REASSIGNED`).
+
+**Grupo C. Nodos de registro.** Con dos nodos caídos, el tercero atiende `publish`, `renew` y
+`discover`: los clientes llegan a él por failover. Las entradas de los agentes que murieron
+con esos nodos caducan a los 15 s. Cuando un nodo vuelve, arranca vacío y se llena con la
+primera ronda de gossip. Como el registro no guarda estado que no se pueda reconstruir, no
+hace falta promoción.
+
+**Grupo D. Agentes.** Cada capacidad base tiene una instancia por nodo, así que con dos
+instancias caídas sigue habiendo una consumiendo de la misma cola. Si el nodo del agente caído
+sigue vivo, su supervisor lo relanza con el mismo `agent_id`. El mensaje que el agente tenía en
+vuelo reaparece a los 30 s; si era un paso de una tarea, el orquestador ya habrá vencido su
+espera de 10 s y reintentado el paso con la misma clave. Los agentes de prueba (reject, slow,
+failover) tienen una sola instancia a propósito, porque sirven para provocar fallos: no los
+contamos como capacidades que la plataforma deba mantener.
+
+**Grupo E. Supervisor.** No está en el camino de ninguna petición ni interviene en la
+promoción. Si muere, el contenedor se detiene y el caso es el de un nodo caído (grupo F).
+
+**Grupo F. Dos nodos enteros, o un nodo y un proceso de otro.** Es la combinación de los
+grupos anteriores: en el nodo superviviente cada servicio tiene su réplica, que sigue como
+primaria o se promueve, y siempre en `REPLICATION_SOLO`; su nodo de registro atiende todo, y
+sus agentes base siguen consumiendo. Con un nodo y un proceso de otro nodo, el conteo es el
+mismo: ningún servicio pierde más de dos réplicas.
+
+El cliente externo no es un componente de la plataforma: si muere, no hay nadie a quien
+mantener la funcionalidad.
+
+### 5.2 Un par representativo: caen `node1` y `node2` durante la petición
+
+Elegimos el caso más exigente: los dos nodos que caen incluyen todos los primarios
+(`node1`), y el fallo ocurre en mitad de la tarea. Retomamos la petición de la sección 4 en el
+punto 7: el paso `add_step` está RUNNING en `orchestrator-1` y su mensaje está IN_FLIGHT en
+una instancia de math de `node1`. El agente workflow que atiende al cliente es el de `node3`.
+
+- **t = 0.** `docker kill node1 node2`. Mueren sus procesos: las dos réplicas de cada servicio,
+  dos nodos de registro, sus agentes y sus supervisores. En `node3` siguen vivos
+  `identity-3`, `registry-3`, `broker-3`, `orchestrator-3` y sus agentes. Todos tienen el
+  estado hasta la última escritura confirmada, por la replicación sincrónica.
+- **t = 0-3 s.** El cliente y el agente workflow siguen sondeando. Sus llamadas a `broker-1`
+  y `orchestrator-1` fallan por conexión rechazada; el `FailoverRpcClient` prueba `node2`
+  (rechazada) y después `node3`, que todavía es standby y responde `UNAVAILABLE`. Los SDK
+  reintentan dentro de su ventana de failover.
+- **t ≈ 3 s.** `broker-3` y `orchestrator-3` llevan 3 s sin heartbeat. Cada uno consulta
+  `STATUS` a su par de `node2`, no obtiene respuesta y se promueve solo: término 2,
+  `REPLICATION_SOLO`. Lo mismo hace `identity-3`, aunque esta petición no lo necesita.
+- **t ≈ 3-4 s.** `orchestrator-3`, ya primario, ejecuta `recover_pending_tasks` sobre su copia:
+  `add_step` estaba RUNNING, así que vuelve a PENDING con el evento `STEP_REASSIGNED`. En su
+  primera vuelta, `discover("math.add")` va a `registry-3`, que aún lista instancias de
+  `node1` y `node2` (sus leases vencen a los 15 s), pero eso no importa: el orquestador no
+  envía a una instancia concreta, sino a la cola `cap.math.add`. La publica en `broker-3` con
+  la misma `idempotency_key`.
+- **t ≈ 4-6 s.** La instancia de math de `node3` consume y responde. El mensaje del intento
+  anterior sigue IN_FLIGHT en `broker-3` con su `visible_at`. A los 30 s reaparecerá y lo tomará
+  math de `node3`, que ya tiene esa `idempotency_key` en su caché y responde sin volver a
+  ejecutar. Esa respuesta llega al orquestador como `STALE_REPLY` y la descarta.
+- **t ≈ 6-8 s.** `mul_step` se ejecuta normalmente en `node3`. La tarea queda COMPLETED.
+- **t ≈ 8-9 s.** El agente workflow de `node3` ve la tarea terminada en `orchestrator-3`,
+  publica la respuesta en `broker-3` y el cliente la consume.
+
+**Qué observa el cliente.** La petición tarda unos 9 s en lugar de 3-4 y devuelve
+`{"result": 20}`, sin ningún error. Si la espera supera su `timeout_s` (10 s por defecto), el
+cliente reintenta con la misma K1. La instancia de workflow de `node3` tiene K1 en curso en su
+caché y hace que la segunda entrega espere el mismo resultado, así que no se crea otra tarea.
+El cliente recibe una sola respuesta correcta.
+
+**La variante desfavorable.** Si el agente workflow que atendía la petición hubiera estado en
+`node1`, la petición original reaparecería a los 30 s en `broker-3` y la tomaría el workflow
+de `node3`. Para entonces el cliente ya habría reintentado con K1, y ese workflow, sin la
+caché del proceso muerto, crearía una segunda tarea. El cliente recibe igualmente un
+resultado correcto, pero queda una tarea huérfana que se completa sin que nadie la espere.
+Es una consecuencia de dos no-garantías ya declaradas en el contrato: `create_task` no es
+idempotente y la caché de idempotencia no sobrevive al proceso.
+
+**Recuperación.** Con `make node-up 1` y `make node-up 2` vuelven los contenedores. Sus
+réplicas se conectan al mirror, envían `JOIN` con término 1, reciben del primario de término 2
+un `WELCOME` con el snapshot completo y quedan como standbys; el primario sale de
+`REPLICATION_SOLO`. Sus nodos de registro se llenan por gossip y sus agentes arrancan con el
+mismo `agent_id` que tenían en disco. Los primarios se quedan en `node3`: no hay vuelta
+automática al nodo original, porque no aporta nada y provocaría otra promoción.
+
+### 5.3 Cómo lo verificamos
+
+Cada grupo tendrá una prueba E2E en `tests/e2e/test_two_failures.py`, contra los tres
+contenedores, con este esquema: lanzar la petición (o una tarea larga con `slow`), provocar
+los dos fallos con `docker kill` o con la API `kill_service` del supervisor mientras está en
+curso, y comprobar:
+
+| Grupo | Fallos provocados | Qué se comprueba |
+|---|---|---|
+| A | primario + standby del broker | la petición termina con el resultado correcto; `health` de la réplica restante: primaria, término 2, `REPLICATION_SOLO` |
+| B | primario del broker + primario del orquestador | la tarea termina; su historial tiene `STEP_REASSIGNED` con la misma `idempotency_key` |
+| C | dos nodos de registro | `discover` responde y un agente nuevo publica y es descubierto |
+| D | dos instancias de math | la tarea termina con la instancia restante; el supervisor relanza las caídas con el mismo `agent_id` |
+| F | `node1` + `node2` (el trazado de 5.2) | resultado correcto, a lo sumo una respuesta por K1 en el cliente, tarea COMPLETED |
+| Recuperación | después de F, `node-up` de los dos nodos | las réplicas vuelven como standbys y su estado es idéntico al del primario (comparamos un hash del snapshot de cada una) |
+
+Las pruebas no usan esperas largas fijas: esperan con un plazo máximo a que se cumpla cada
+condición (rol, término, estado de la tarea). Además de la aserción, cada ejecución guarda la
+evidencia en `docs/evidence/` como JSONL (los logs de eventos de los procesos con rol, término
+y `correlation_id`), igual que los experimentos de la Fase 1, para que la campaña de fallos de
+la Fase 3 pueda reconstruir el orden de los hechos.
 
 ## Estado de implementación
 
