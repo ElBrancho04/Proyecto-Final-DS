@@ -1,0 +1,56 @@
+%%{init: {"flowchart": {"defaultRenderer": "elk", "curve": "linear"}, "themeVariables": {"fontSize": "15px"}}}%%
+flowchart TB
+    CL["Cliente externo<br/>PlatformClient + FailoverRpcClient<br/>direcciones en config/topology.json"]
+
+    subgraph net["Un host · red Docker p06net 172.28.0.0/24"]
+        direction LR
+        subgraph n1["node1 · 172.28.0.11 (primarios al arrancar)"]
+            direction TB
+            S1["supervisor :7050"]
+            I1["identity-1 :7001 · primario"]
+            B1["broker-1 :7021 · primario"]
+            O1["orchestrator-1 :7031 · primario"]
+            R1["registry-1 :7011"]
+            A1["agentes echo · math · workflow"]
+        end
+        subgraph n2["node2 · 172.28.0.12"]
+            direction TB
+            S2["supervisor :7050"]
+            I2["identity-2 :7001 · standby"]
+            B2["broker-2 :7021 · standby"]
+            O2["orchestrator-2 :7031 · standby"]
+            R2["registry-2 :7011"]
+            A2["agentes echo · math · workflow"]
+        end
+        subgraph n3["node3 · 172.28.0.13"]
+            direction TB
+            S3["supervisor :7050"]
+            I3["identity-3 :7001 · standby"]
+            B3["broker-3 :7021 · standby"]
+            O3["orchestrator-3 :7031 · standby"]
+            R3["registry-3 :7011"]
+            A3["agentes echo · math · workflow"]
+        end
+    end
+
+    CL ==>|"① RPC NDJSON/TCP a cualquier servicio, con failover"| net
+
+    I1 -.->|"② mirror"| I2
+    I1 -.->|"② mirror"| I3
+    B1 -.->|"② mirror"| B2
+    B1 -.->|"② mirror"| B3
+    O1 -.->|"② mirror"| O2
+    O1 -.->|"② mirror"| O3
+
+    R1 <-->|"③ gossip"| R2
+    R2 <-->|"③ gossip"| R3
+
+    S1 -->|"④ Popen + health"| A1
+    S2 -->|"④"| A2
+    S3 -->|"④"| A3
+
+    A1 -->|"① RPC"| B1
+    A2 -->|"① RPC"| B1
+    A3 -->|"① RPC"| B1
+    O1 -->|"① RPC: publish / consume"| B1
+    O1 -->|"① RPC: discover"| R1
